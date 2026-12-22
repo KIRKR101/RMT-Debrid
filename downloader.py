@@ -46,7 +46,7 @@ def delete_local_artifacts(task: DownloadTask) -> Optional[str]:
     """Delete a task's known output only when it is safely inside the download root."""
     if not task.output_path:
         return None
-    root = os.path.realpath(os.path.expanduser(config.DOWNLOAD_FOLDER))
+    root = os.path.realpath(os.path.expanduser(task.download_folder or config.DOWNLOAD_FOLDER))
     target = os.path.realpath(os.path.expanduser(task.output_path))
     try:
         inside_root = os.path.commonpath([root, target]) == root
@@ -404,13 +404,13 @@ class DownloadManager:
                 task.completed_files = 0
                 task.total_size_mb = 0
                 task.current_file_name = task.name
-                task.output_path = os.path.join(config.DOWNLOAD_FOLDER, sanitize_filename(task.name))
+                task.output_path = os.path.join(task.download_folder or config.DOWNLOAD_FOLDER, sanitize_filename(task.name))
 
                 logging.info(f"[{task_id}] Link unrestricted. Starting download...")
                 save_task(task)
                 await self.broadcast_update(task)
 
-                await self.download_file(task, download_url, config.DOWNLOAD_FOLDER, filename)
+                await self.download_file(task, download_url, task.download_folder or config.DOWNLOAD_FOLDER, filename)
             else:
                 logging.error(f"[{task_id}] Failed to unrestrict direct link.")
                 task.status = "rd_error"
@@ -529,7 +529,7 @@ class DownloadManager:
 
                         total_files = len(links)
                         folder_name = sanitize_filename(task.name or f"download_{task_id}")
-                        destination_folder = os.path.join(config.DOWNLOAD_FOLDER, folder_name)
+                        destination_folder = os.path.join(task.download_folder or config.DOWNLOAD_FOLDER, folder_name)
                         os.makedirs(destination_folder, exist_ok=True)
                         selected_files = [f for f in (task.files_json or []) if f.get('selected')]
                         local_files = selected_files or task.files_json or []

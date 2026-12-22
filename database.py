@@ -31,6 +31,7 @@ def create_db_and_tables():
                 "total_files": "INTEGER NOT NULL DEFAULT 1",
                 "completed_files": "INTEGER NOT NULL DEFAULT 0",
                 "output_path": "VARCHAR",
+                "download_folder": "VARCHAR",
                 "total_size_mb": "FLOAT NOT NULL DEFAULT 0",
                 "current_file_size_mb": "FLOAT NOT NULL DEFAULT 0",
                 "current_file_name": "VARCHAR",

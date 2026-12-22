@@ -31,6 +31,7 @@ class DownloadTask(SQLModel, table=True):
     total_files: int = 1
     completed_files: int = 0
     output_path: Optional[str] = None
+    download_folder: Optional[str] = None
     seeders: Optional[int] = None
     rd_status: Optional[str] = None
     error_code: Optional[int] = None

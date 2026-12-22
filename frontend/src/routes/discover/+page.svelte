@@ -27,6 +27,7 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { toast } from 'svelte-sonner';
 	import SiteHeader from '$lib/components/site-header.svelte';
+	import FolderPicker from '$lib/components/folder-picker.svelte';
 
 	type Title = {
 		imdb_id: string;
@@ -69,6 +70,9 @@
 	let loadingMore = $state(false);
 	let canLoadMore = $state(false);
 	let action = $state<string | null>(null);
+	let destinationOpen = $state(false);
+	let destinationRelease = $state<Release | null>(null);
+	let destinationFolder = $state('');
 	let added = $state(new Set<string>());
 	let selectionOpen = $state(false);
 	let selectionLoading = $state(false);
@@ -185,9 +189,7 @@
 	async function loadTitleDetails(title: Title) {
 		detailsLoading = true;
 		try {
-			const response = await fetch(
-				`/api/discover/${title.media_type}/${title.imdb_id}/details`
-			);
+			const response = await fetch(`/api/discover/${title.media_type}/${title.imdb_id}/details`);
 			const data = await response.json();
 			if (!response.ok) return;
 			if (selected?.imdb_id !== title.imdb_id) return;
@@ -361,10 +363,14 @@
 			const response = await fetch('/api/discover/download', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ info_hash: release.info_hash })
+				body: JSON.stringify({
+					info_hash: release.info_hash,
+					download_folder: destinationFolder.trim() || null
+				})
 			});
 			const data = await response.json();
 			if (!response.ok) throw new Error(data.detail || 'Download failed');
+			destinationOpen = false;
 			toast.success('Added to server downloads.');
 			await promptSelection(data.id, release.title);
 		} catch (error) {
@@ -546,7 +552,10 @@
 		{#if titles.length}
 			{#if selected}
 				{@const poster = selected.poster || selectedDetails?.poster || ''}
-				<section class="flex overflow-hidden rounded-lg border border-border bg-card" aria-label="Selected title">
+				<section
+					class="flex overflow-hidden rounded-lg border border-border bg-card"
+					aria-label="Selected title"
+				>
 					{#if poster}
 						<img
 							src={poster}
@@ -566,8 +575,15 @@
 					{/if}
 					<div class="flex min-w-0 flex-1 flex-col gap-1.5 p-3 sm:gap-2 sm:p-5">
 						<div class="min-w-0">
-							<h3 class="truncate text-base leading-6 font-semibold tracking-tight sm:text-lg" title={selected.title}>{selected.title}</h3>
-							<p class="mt-1 truncate font-mono text-xs tabular-nums text-muted-foreground sm:hidden">
+							<h3
+								class="truncate text-base leading-6 font-semibold tracking-tight sm:text-lg"
+								title={selected.title}
+							>
+								{selected.title}
+							</h3>
+							<p
+								class="mt-1 truncate font-mono text-xs tabular-nums text-muted-foreground sm:hidden"
+							>
 								{selectedMetaLineShort.length ? selectedMetaLineShort.join(' · ') : 'Year unknown'}
 							</p>
 							<p class="mt-1 hidden font-mono text-xs tabular-nums text-muted-foreground sm:block">
@@ -579,20 +595,35 @@
 								<Skeleton class="h-3.5 w-full" /><Skeleton class="h-3.5 w-5/6" />
 							</div>
 						{:else if selectedDetails?.description}
-							<p class="hidden max-w-[62ch] text-sm leading-6 text-muted-foreground sm:line-clamp-3">
+							<p
+								class="hidden max-w-[62ch] text-sm leading-6 text-muted-foreground sm:line-clamp-3"
+							>
 								{selectedDetails.description}
 							</p>
 						{/if}
 						<div class="mt-auto flex items-center justify-between gap-3 pt-1">
 							{#if !detailsLoading && selectedDetails?.rating}
-								<span class="flex items-center gap-1.5 font-mono text-xs tabular-nums text-muted-foreground">
-									<Star weight="fill" class="size-3.5 text-amber-500" aria-hidden="true" />{selectedDetails.rating}
+								<span
+									class="flex items-center gap-1.5 font-mono text-xs tabular-nums text-muted-foreground"
+								>
+									<Star
+										weight="fill"
+										class="size-3.5 text-amber-500"
+										aria-hidden="true"
+									/>{selectedDetails.rating}
 								</span>
 							{:else}
 								<span></span>
 							{/if}
-							<Button variant="ghost" size="xs" class="h-7 shrink-0 text-muted-foreground hover:text-foreground" onclick={clearSelection}>
-								<ArrowCounterClockwise class="size-3.5" /><span class="sm:hidden">Change</span><span class="hidden sm:inline">Choose different</span>
+							<Button
+								variant="ghost"
+								size="xs"
+								class="h-7 shrink-0 text-muted-foreground hover:text-foreground"
+								onclick={clearSelection}
+							>
+								<ArrowCounterClockwise class="size-3.5" /><span class="sm:hidden">Change</span><span
+									class="hidden sm:inline">Choose different</span
+								>
 							</Button>
 						</div>
 					</div>
@@ -626,9 +657,9 @@
 										<span
 											class="grid size-full place-items-center text-muted-foreground"
 											aria-hidden="true"
-											>{#if title.media_type === 'movie'}<FilmSlate class="size-6" />{:else}<Television
+											>{#if title.media_type === 'movie'}<FilmSlate
 													class="size-6"
-												/>{/if}</span
+												/>{:else}<Television class="size-6" />{/if}</span
 										>
 									{/if}
 								</span>
@@ -637,8 +668,7 @@
 										class="block truncate text-sm leading-5 font-medium tracking-tight"
 										title={title.title}>{title.title}</span
 									>
-									<span
-										class="mt-0.5 block font-mono text-xs tabular-nums text-muted-foreground"
+									<span class="mt-0.5 block font-mono text-xs tabular-nums text-muted-foreground"
 										>{title.year || 'Year unknown'} ·
 										{title.media_type === 'movie' ? 'Movie' : 'TV'}</span
 									>
@@ -877,7 +907,11 @@
 										title="Download to server"
 										aria-label={`Download ${release.title} to server`}
 										disabled={action !== null}
-										onclick={() => download(release)}
+										onclick={() => {
+											destinationRelease = release;
+											destinationFolder = '';
+											destinationOpen = true;
+										}}
 										>{#if action === `${release.info_hash}:download`}<CircleNotch
 												class="size-3.5 animate-spin"
 											/><span>Adding…</span>{:else}<Download class="size-3.5" /><span>Download</span
@@ -981,5 +1015,27 @@
 					: `Start with ${selectedFileIds.length} selected`}</Button
 			></Dialog.Footer
 		>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root bind:open={destinationOpen}>
+	<Dialog.Content class="gap-4 p-5 sm:max-w-[520px]">
+		<Dialog.Header>
+			<Dialog.Title>Download {destinationRelease?.title}</Dialog.Title>
+			<Dialog.Description
+				>Choose a folder on the server, or leave this blank to use the default.</Dialog.Description
+			>
+		</Dialog.Header>
+		<label for="discovery-destination" class="text-sm font-medium">Download folder</label>
+		<FolderPicker id="discovery-destination" bind:value={destinationFolder} />
+		<Dialog.Footer>
+			<Button variant="outline" onclick={() => (destinationOpen = false)}>Cancel</Button>
+			<Button
+				disabled={action !== null}
+				onclick={() => {
+					if (destinationRelease) download(destinationRelease);
+				}}>Download</Button
+			>
+		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

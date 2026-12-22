@@ -2,6 +2,7 @@
 config.toml
 settings.json
 storage.json
+sessions.json
 downloads/
 data/
 *.db

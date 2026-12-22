@@ -340,6 +340,7 @@ class FileSelection(BaseModel):
 
 class DiscoveryDownload(BaseModel):
     info_hash: str = Field(pattern=r"^[0-9a-fA-F]{40}$")
+    download_folder: Optional[str] = Field(default=None, max_length=1024)
 
 
 AUTH_COOKIE = "rmt_session"
@@ -795,6 +796,39 @@ async def get_account_overall(auth=Depends(verify_api_key)):
     traffic_info = await rd_api.rd_request("/traffic")
     return {"user": user_info, "traffic": traffic_info}
 
+@app.get("/api/folders")
+def browse_folders(path: Optional[str] = Query(default=None, max_length=1024), auth=Depends(verify_api_key)):
+    """List directories visible to the service for choosing a download folder."""
+    if path is not None and "\x00" in path:
+        raise HTTPException(status_code=400, detail="Invalid folder path")
+    folder = os.path.abspath(os.path.expanduser(path or config.DOWNLOAD_FOLDER))
+    try:
+        with os.scandir(folder) as entries:
+            directories = []
+            for entry in entries:
+                try:
+                    if entry.is_dir():
+                        directories.append({"name": entry.name, "path": entry.path})
+                except OSError:
+                    continue
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    except NotADirectoryError:
+        raise HTTPException(status_code=400, detail="Path is not a folder")
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Permission denied reading folder")
+    except OSError:
+        raise HTTPException(status_code=400, detail="Unable to read folder")
+    directories.sort(key=lambda entry: entry["name"].casefold())
+    parent = os.path.dirname(folder)
+    roots = [os.path.abspath(os.sep)]
+    if os.name == "nt":
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        roots = [f"{chr(65 + i)}:\\" for i in range(26) if mask & (1 << i)]
+    return {"path": folder, "parent": parent if parent != folder else None,
+            "directories": directories, "roots": roots}
+
+
 @app.get("/api/settings")
 async def get_settings(auth=Depends(verify_api_key)):
     return config.public_settings()
@@ -808,7 +842,7 @@ def _require_rd_configured():
         )
 
 
-async def _enqueue_magnet(link: str, download_to_server: bool):
+async def _enqueue_magnet(link: str, download_to_server: bool, download_folder: Optional[str] = None):
     _require_rd_configured()
     task_id = str(uuid.uuid4())
     task = models.DownloadTask(
@@ -817,6 +851,7 @@ async def _enqueue_magnet(link: str, download_to_server: bool):
         original_link=link,
         status="pending",
         download_to_server=download_to_server,
+        download_folder=download_folder,
     )
     rd_id = await rd_api.add_magnet(link)
     if not rd_id:
@@ -923,7 +958,7 @@ async def discover(
 
 @app.post("/api/discover/download", status_code=202)
 async def download_discovered(request: DiscoveryDownload, auth=Depends(verify_api_key)):
-    return await add_new_download(link=f"magnet:?xt=urn:btih:{request.info_hash}", auth=auth)
+    return await add_new_download(link=f"magnet:?xt=urn:btih:{request.info_hash}", download_folder=request.download_folder, auth=auth)
 
 
 @app.post("/api/discover/add-to-rd", status_code=202)
@@ -984,8 +1019,17 @@ async def get_rd_torrent(torrent_id: str, auth=Depends(verify_api_key)):
             ]
     }
 
+def _download_folder(value: Optional[str]) -> Optional[str]:
+    value = value.strip() if value else None
+    if value:
+        if len(value) > 1024 or "\x00" in value:
+            raise HTTPException(status_code=400, detail="Invalid download folder")
+        return os.path.abspath(os.path.expanduser(value))
+    return None
+
+
 @app.post("/api/rd/torrents/{torrent_id}/files/{file_id}/download", status_code=202)
-async def download_rd_torrent_file(torrent_id: str, file_id: int, auth=Depends(verify_api_key)):
+async def download_rd_torrent_file(torrent_id: str, file_id: int, download_folder: Optional[str] = None, auth=Depends(verify_api_key)):
     info = await rd_api.get_torrent_info(torrent_id)
     if isinstance(info, list):
         info = info[0] if info else {}
@@ -1006,6 +1050,7 @@ async def download_rd_torrent_file(torrent_id: str, file_id: int, auth=Depends(v
         type="direct",
         original_link=link,
         name=file_path or f"torrent_{torrent_id}_file_{file_id}",
+        download_folder=_download_folder(download_folder),
         status="pending",
     )
     await manager.register_task(task)
@@ -1126,7 +1171,7 @@ async def update_settings(settings: SettingsUpdate, auth=Depends(verify_api_key)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 @app.post("/api/download", status_code=202)
-async def add_new_download(link: str = Form(...), auth=Depends(verify_api_key)):
+async def add_new_download(link: str = Form(...), download_folder: Optional[str] = Form(default=None, max_length=1024), auth=Depends(verify_api_key)):
     _require_rd_configured()
     link = link.strip()
     if not link:
@@ -1135,16 +1180,19 @@ async def add_new_download(link: str = Form(...), auth=Depends(verify_api_key)):
     if not re.match(r"^(magnet:\?.+|https?://.+)$", link, re.IGNORECASE):
         raise HTTPException(status_code=400, detail="Only magnet and HTTP(S) links are supported")
 
+    download_folder = _download_folder(download_folder)
+
     task_id = str(uuid.uuid4())
     download_type = "magnet" if link.lower().startswith("magnet:") else "direct"
 
     if download_type == "magnet":
-        return await _enqueue_magnet(link, download_to_server=True)
+        return await _enqueue_magnet(link, download_to_server=True, download_folder=download_folder)
 
     task = models.DownloadTask(
         id=task_id,
         type=download_type,
         original_link=link,
+        download_folder=download_folder,
         status="pending"
     )
 
@@ -1177,7 +1225,7 @@ async def select_download_files(download_id: str, selection: FileSelection, auth
     return {"success": True, "id": download_id}
 
 @app.post("/api/rd/torrents/{torrent_id}/import", status_code=202)
-async def import_rd_torrent(torrent_id: str, auth=Depends(verify_api_key)):
+async def import_rd_torrent(torrent_id: str, download_folder: Optional[str] = None, auth=Depends(verify_api_key)):
     info = await rd_api.get_torrent_info(torrent_id)
     if isinstance(info, list):
         info = info[0] if info else {}
@@ -1195,6 +1243,7 @@ async def import_rd_torrent(torrent_id: str, auth=Depends(verify_api_key)):
         id=task_id,
         type="magnet",
         original_link=f"rd://{torrent_id}",
+        download_folder=_download_folder(download_folder),
         name=info.get("filename") or f"torrent_{torrent_id}",
         rd_id=torrent_id,
         status="starting",

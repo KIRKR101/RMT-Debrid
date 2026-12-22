@@ -32,6 +32,7 @@
 	import { formatBytes, formatDateTimeCompact } from '$lib/format';
 	import { toast } from 'svelte-sonner';
 	import SiteHeader from '$lib/components/site-header.svelte';
+	import FolderPicker from '$lib/components/folder-picker.svelte';
 
 	type RdTorrent = {
 		id: string;
@@ -71,6 +72,9 @@
 	let authenticated = $state(false);
 	let importingId = $state<string | null>(null);
 	let importedIds = $state<string[]>([]);
+	let destinationOpen = $state(false);
+	let destinationFolder = $state('');
+	let destinationAction = $state<(() => void) | null>(null);
 	let deleteRdDialogOpen = $state(false);
 	let pendingDeleteRd = $state<RdTorrent | null>(null);
 	let deletingRd = $state(false);
@@ -321,13 +325,19 @@
 		void toggleTorrentFiles(torrent);
 	}
 
+	function chooseDestination(action: () => void) {
+		destinationFolder = '';
+		destinationAction = action;
+		destinationOpen = true;
+	}
+
 	async function downloadTorrentFile(torrent: RdTorrent, file: RdFile) {
 		if (file.id == null || downloadingFileId) return;
 		const key = `${torrent.id}:${file.id}`;
 		downloadingFileId = key;
 		try {
 			const response = await fetch(
-				`/api/rd/torrents/${encodeURIComponent(torrent.id)}/files/${file.id}/download`,
+				`/api/rd/torrents/${encodeURIComponent(torrent.id)}/files/${file.id}/download?${new URLSearchParams({ download_folder: destinationFolder.trim() })}`,
 				{ method: 'POST' }
 			);
 			const data = (await response.json().catch(() => null)) as { detail?: string } | null;
@@ -413,9 +423,12 @@
 		if (importingId) return;
 		importingId = torrent.id;
 		try {
-			const response = await fetch(`/api/rd/torrents/${encodeURIComponent(torrent.id)}/import`, {
-				method: 'POST'
-			});
+			const response = await fetch(
+				`/api/rd/torrents/${encodeURIComponent(torrent.id)}/import?${new URLSearchParams({ download_folder: destinationFolder.trim() })}`,
+				{
+					method: 'POST'
+				}
+			);
 			const data = await response.json().catch(() => null);
 			if (!response.ok) {
 				if (response.status === 401) authenticated = false;
@@ -699,7 +712,8 @@
 																					class="size-7"
 																					aria-label={`Add ${torrent.filename} to downloads`}
 																					disabled={importingId === torrent.id}
-																					onclick={() => void importTorrent(torrent)}
+																					onclick={() =>
+																						chooseDestination(() => void importTorrent(torrent))}
 																				>
 																					{#if importingId === torrent.id}
 																						<CircleNotch class="size-3.5 animate-spin" />
@@ -851,7 +865,9 @@
 																										downloadingFileId !== null}
 																									aria-label={`Add ${file.path ?? 'file'} to downloads`}
 																									onclick={() =>
-																										void downloadTorrentFile(torrent, file)}
+																										chooseDestination(
+																											() => void downloadTorrentFile(torrent, file)
+																										)}
 																								>
 																									{#if downloadingFileId === `${torrent.id}:${file.id}`}
 																										<CircleNotch class="size-3.5 animate-spin" />
@@ -1018,3 +1034,25 @@
 		</Dialog.Content>
 	</Dialog.Root>
 {/if}
+
+<Dialog.Root bind:open={destinationOpen}>
+	<Dialog.Content class="gap-4 p-5 sm:max-w-[520px]">
+		<Dialog.Header>
+			<Dialog.Title>Choose download folder</Dialog.Title>
+			<Dialog.Description
+				>Choose a folder on the server, or leave this blank to use the default.</Dialog.Description
+			>
+		</Dialog.Header>
+		<Label for="torrent-destination">Download folder</Label>
+		<FolderPicker id="torrent-destination" bind:value={destinationFolder} />
+		<Dialog.Footer>
+			<Button variant="outline" onclick={() => (destinationOpen = false)}>Cancel</Button>
+			<Button
+				onclick={() => {
+					destinationOpen = false;
+					destinationAction?.();
+				}}>Download</Button
+			>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

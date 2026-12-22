@@ -25,6 +25,23 @@ import main  # noqa: E402
 
 
 class CoreTests(unittest.TestCase):
+    def test_folder_browser_lists_only_directories_and_parent(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, "Folder B"))
+            os.mkdir(os.path.join(root, "folder a"))
+            with open(os.path.join(root, "file.txt"), "w") as handle:
+                handle.write("file")
+            result = main.browse_folders(path=root, auth=None)
+            self.assertEqual([entry["name"] for entry in result["directories"]], ["folder a", "Folder B"])
+            self.assertEqual(result["parent"], os.path.dirname(root))
+            self.assertEqual(result["directories"][0]["path"], os.path.join(root, "folder a"))
+
+    def test_folder_browser_reports_missing_folder(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaises(HTTPException) as raised:
+                main.browse_folders(path=os.path.join(root, "missing"), auth=None)
+        self.assertEqual(raised.exception.status_code, 404)
+
     def test_sanitize_filename_blocks_path_components(self):
         self.assertEqual(sanitize_filename("../../movie:?.mkv"), "movie__.mkv")
 
@@ -40,6 +57,18 @@ class CoreTests(unittest.TestCase):
     def test_delete_local_artifacts_rejects_outside_path(self):
         task = DownloadTask(id="1", type="direct", original_link="https://example.test/movie", output_path=os.path.join(TEST_ROOT, "outside.mkv"))
         self.assertIn("outside", delete_local_artifacts(task))
+
+    def test_delete_local_artifacts_uses_task_folder(self):
+        folder = os.path.join(TEST_ROOT, "custom")
+        os.makedirs(folder, exist_ok=True)
+        output = os.path.join(folder, "movie.mkv")
+        with open(output, "w", encoding="utf-8") as handle:
+            handle.write("file")
+        task = DownloadTask(id="custom", type="direct", original_link="https://example.test", download_folder=folder, output_path=output)
+        self.assertIsNone(delete_local_artifacts(task))
+        self.assertFalse(os.path.exists(output))
+        task.output_path = folder
+        self.assertIsNotNone(delete_local_artifacts(task))
 
     def test_resume_does_not_trust_stale_completed_file_flag(self):
         destination = os.path.join(TEST_ROOT, "resume")
@@ -72,6 +101,21 @@ class CoreTests(unittest.TestCase):
 
 
 class ApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_download_keeps_chosen_folder(self):
+        folder = os.path.join(TEST_ROOT, "chosen")
+        with patch.object(main.manager, "register_task", new=AsyncMock()) as register, \
+             patch.object(main.manager, "start_task", new=AsyncMock()):
+            await main.add_new_download(link="https://example.test/file", download_folder=folder, auth=None)
+        self.assertEqual(register.await_args.args[0].download_folder, folder)
+
+    async def test_discovery_forwards_chosen_folder(self):
+        folder = os.path.join(TEST_ROOT, "chosen")
+        request = main.DiscoveryDownload(info_hash="a" * 40, download_folder=folder)
+        with patch.object(main, "add_new_download", new=AsyncMock(return_value={})) as add:
+            await main.download_discovered(request, auth=None)
+        self.assertEqual(add.await_args.kwargs["download_folder"], folder)
+
+
     async def test_magnet_enqueue_stops_for_immediate_file_selection(self):
         info = {
             "status": "waiting_files_selection",

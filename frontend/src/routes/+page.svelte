@@ -36,6 +36,7 @@
 	import { formatBytes, formatAdaptiveMb, truncateMiddle, pathLabel } from '$lib/format';
 	import { toast } from 'svelte-sonner';
 	import SiteHeader from '$lib/components/site-header.svelte';
+	import FolderPicker from '$lib/components/folder-picker.svelte';
 
 	type Download = {
 		id: string;
@@ -76,6 +77,7 @@
 	let downloads = $state<Record<string, Download>>({});
 
 	let link = $state('');
+	let downloadFolder = $state('');
 	let formMessage = $state('');
 
 	let adding = $state(false);
@@ -402,8 +404,10 @@
 		try {
 			const body = new FormData();
 			body.append('link', link.trim());
+			if (downloadFolder.trim()) body.append('download_folder', downloadFolder.trim());
 			await request('/api/download', { method: 'POST', body });
 			link = '';
+			downloadFolder = '';
 		} catch (error) {
 			formMessage = error instanceof Error ? error.message : 'Failed to add download';
 		} finally {
@@ -1250,6 +1254,12 @@
 							{#if adding}<CircleNotch class="size-3.5 animate-spin" />{/if}Add download
 						</Button>
 					</form>
+					<div class="mt-2">
+						<label for="download-destination" class="text-xs text-muted-foreground"
+							>Download folder (optional, on server)</label
+						>
+						<FolderPicker id="download-destination" bind:value={downloadFolder} />
+					</div>
 					<div class="mt-3 flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1">
 						{#if linkType === 'magnet'}
 							<span class="font-mono text-[11px] tracking-tight text-muted-foreground"

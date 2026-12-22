@@ -52,6 +52,10 @@ A web interface built with FastAPI and WebSockets to manage downloads via your R
     download folder, and concurrency later. Changes are stored in the
     git-ignored `config.toml` file and take effect without restarting.
 
+    When starting a download, optionally enter a different folder on the server.
+    Leave it blank to use the configured default. The server must have permission
+    to write to the chosen folder.
+
 ## Frontend development
 
 The UI is a SvelteKit + TypeScript app in `frontend/`, using shadcn-svelte components. FastAPI serves its production build from `static/`.
