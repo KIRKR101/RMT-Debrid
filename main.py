@@ -91,45 +91,33 @@ def _resolve_torrent_file_link(info: Dict, file_id: int) -> Tuple[Dict, str]:
     return selected_files[file_index], links[file_index]
 
 
+async def _broadcast_message(message: Dict):
+    # Keep broadcasts ordered per connection while sending to different clients
+    # concurrently, so a slow client does not delay delivery to the others.
+    async with state_lock:
+        connections = [ws for ws in active_connections if ws.client_state == WebSocketState.CONNECTED]
+        results = await asyncio.gather(*(ws.send_json(message) for ws in connections), return_exceptions=True)
+        for ws, result in zip(connections, results):
+            if isinstance(result, Exception) and ws in active_connections:
+                active_connections.remove(ws)
+
+
 async def broadcast_state_update():
     """Sends current state of all downloads to all connected clients."""
-    if not active_connections: return
+    if not active_connections:
+        return
     tasks = database.get_all_tasks()
-    message = {
+    await _broadcast_message({
         "type": "full_state",
         "downloads": {t.id: t.to_dict() for t in tasks}
-    }
+    })
 
-    async with state_lock:
-        to_remove = []
-        for ws in active_connections:
-            if ws.client_state == WebSocketState.CONNECTED:
-                try:
-                    await ws.send_json(message)
-                except Exception:
-                    to_remove.append(ws)
-        for ws in to_remove:
-            if ws in active_connections:
-                active_connections.remove(ws)
 
 async def send_task_update(task: models.DownloadTask):
     """Callback for DownloadManager."""
-    if not active_connections: return
-    message = {
-        "type": "update",
-        "download": task.to_dict()
-    }
-    async with state_lock:
-        to_remove = []
-        for ws in active_connections:
-            if ws.client_state == WebSocketState.CONNECTED:
-                try:
-                    await ws.send_json(message)
-                except Exception:
-                    to_remove.append(ws)
-        for ws in to_remove:
-            if ws in active_connections:
-                active_connections.remove(ws)
+    if not active_connections:
+        return
+    await _broadcast_message({"type": "update", "download": task.to_dict()})
 
 # Set the callback in manager
 manager.update_callback = send_task_update
