@@ -72,10 +72,12 @@ def torrent_files_are_individually_downloadable(info: Dict) -> bool:
     )
 
 
-def _torrent_file_is_streamable(info: Dict, file: Dict) -> bool:
+def _torrent_file_is_streamable(info: Dict, file: Dict, selected_count: Optional[int] = None) -> bool:
+    if selected_count is None:
+        selected_count = len(_selected_torrent_files(info))
     return (
         info.get("status") == "downloaded"
-        and len(info.get("links") or []) == len(_selected_torrent_files(info))
+        and len(info.get("links") or []) == selected_count
         and Path(str(file.get("path") or "")).suffix.lower() in STREAMABLE_TORRENT_EXTENSIONS
     )
 
@@ -1014,7 +1016,7 @@ async def get_rd_torrent(torrent_id: str, auth=Depends(verify_api_key)):
     return {
         "files": [
                 {**{key: file[key] for key in ("id", "path", "bytes", "selected", "status") if key in file},
-                 "individually_downloadable": _torrent_file_is_streamable(info, file)}
+                 "individually_downloadable": _torrent_file_is_streamable(info, file, len(files))}
                 for file in files
             ]
     }

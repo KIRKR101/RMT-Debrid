@@ -443,6 +443,27 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             out = await main.get_rd_torrent("t1")
         self.assertEqual([file["individually_downloadable"] for file in out["files"]], [True, False])
 
+    async def test_rd_torrent_details_selects_files_once(self):
+        info = {
+            "id": "t1", "status": "downloaded",
+            "files": [{"id": i, "path": f"{i}.mkv", "selected": 1} for i in range(100)],
+            "links": ["link"] * 100,
+        }
+        with patch.object(rd_api, "get_torrent_info", new=AsyncMock(return_value=info)), \
+             patch.object(main, "_selected_torrent_files", wraps=main._selected_torrent_files) as selected:
+            out = await main.get_rd_torrent("t1")
+        self.assertEqual(len(out["files"]), 100)
+        self.assertTrue(all(file["individually_downloadable"] for file in out["files"]))
+        selected.assert_called_once_with(info)
+
+    async def test_rd_torrent_details_requires_matching_link_count(self):
+        info = {"id": "t1", "status": "downloaded", "files": [
+            {"id": 1, "path": "movie.mkv"}, {"id": 2, "path": "other.mp4"},
+        ], "links": ["only-one"]}
+        with patch.object(rd_api, "get_torrent_info", new=AsyncMock(return_value=info)):
+            out = await main.get_rd_torrent("t1")
+        self.assertEqual([file["individually_downloadable"] for file in out["files"]], [False, False])
+
     async def test_rd_torrent_streaming_returns_real_debrid_urls(self):
         info = {
             "id": "t1", "status": "downloaded",
