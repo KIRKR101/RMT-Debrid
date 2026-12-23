@@ -506,9 +506,6 @@
 						/>{/if} Search</Button
 				>
 			</form>
-			<p class="mt-3 text-xs text-muted-foreground">
-				Tip: search by exact title for the cleanest release list.
-			</p>
 		</div>
 		{#if titleSearchError}
 			<Alert.Root
@@ -826,8 +823,7 @@
 						</label>
 					</div>
 					{#if filtersActive}
-						<div class="flex items-center justify-between gap-3 border-t border-border/60 pt-2">
-							<p class="text-xs text-muted-foreground">Filters are narrowing this list.</p>
+						<div class="flex justify-end border-t border-border/60 pt-2">
 							<Button variant="ghost" size="xs" class="h-7 shrink-0" onclick={clearFilters}
 								>Clear filters</Button
 							>

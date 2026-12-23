@@ -29,9 +29,6 @@
 	<div class="w-full max-w-sm">
 		<div class="ledger p-5 sm:p-6">
 			<h1 class="text-lg font-semibold tracking-tight">Sign in</h1>
-			<p class="mt-1 text-[13px] text-muted-foreground">
-				Enter the household password to continue.
-			</p>
 			<form
 				class="mt-5 grid gap-3"
 				onsubmit={(event) => {

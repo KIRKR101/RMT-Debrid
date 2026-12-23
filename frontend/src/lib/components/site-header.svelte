@@ -863,9 +863,6 @@
 													</button>
 												{/each}
 											</div>
-											<p class="text-xs leading-4 text-muted-foreground">
-												Leave all unchecked to disable notifications
-											</p>
 										</fieldset>
 									</div>
 								</section>

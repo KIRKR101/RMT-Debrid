@@ -70,9 +70,6 @@
 	<div class="mx-auto w-full max-w-3xl px-4 py-10 sm:px-8 sm:py-14">
 		<div class="mb-8">
 			<h1 class="text-2xl font-semibold tracking-tight text-foreground">Set up RMT-Debrid</h1>
-			<p class="mt-1 text-sm text-muted-foreground">
-				Connect Real-Debrid and choose where downloads are saved.
-			</p>
 		</div>
 		<form
 			class="grid gap-4"
@@ -307,9 +304,6 @@
 									/>
 									<div class="rounded-lg border border-border bg-muted/30 p-3">
 										<p class="text-xs font-medium text-foreground">Filter builder</p>
-										<p class="mt-0.5 text-xs leading-4 text-muted-foreground">
-											Decides which Torrentio results show up in Discover
-										</p>
 										<div class="mt-3 grid gap-1.5">
 											<span class="text-xs font-medium" id="builder-sort-label">Sort results</span>
 											<Select.Root type="single" bind:value={builderSort} name="builder-sort">
@@ -443,7 +437,6 @@
 										</p>
 									{/if}
 								</div>
-								<p class="text-xs leading-4 text-muted-foreground">Sent when a download finishes</p>
 							</div>
 						</div>
 					</details>
@@ -464,9 +457,6 @@
 					>{#if setupSaving}<CircleNotch class="size-4 animate-spin" /> Saving…{:else}Continue{/if}</Button
 				>
 			</div>
-			<p class="text-center text-xs text-muted-foreground">
-				You can change these later in Settings
-			</p>
 		</form>
 	</div>
 </main>
