@@ -23,7 +23,7 @@
 	import StatusBadge from '$lib/components/status-badge.svelte';
 	import EmptyState from '$lib/components/empty-state.svelte';
 	import { statusKind } from '$lib/status';
-	import { formatBytes, formatAdaptiveMb, truncateMiddle, pathLabel } from '$lib/format';
+	import { formatBytes, truncateMiddle, pathLabel } from '$lib/format';
 	import type { Download, FileEntry } from './types';
 	let {
 		clearCompletedDialogOpen = $bindable(),
@@ -122,12 +122,31 @@
 	}
 
 	function sizeLabel(download: Download) {
-		const total = download.total_size_mb || download.size_mb;
-		return (
-			formatAdaptiveMb(total) ||
-			formatAdaptiveMb(download.current_file_size_mb) ||
-			(download.rd_total_size_bytes > 0 ? formatBytes(download.rd_total_size_bytes) : '')
-		);
+		const total =
+			(download.total_size_mb || download.size_mb || download.current_file_size_mb) * 1024 * 1024 ||
+			download.rd_total_size_bytes;
+		if (!(total > 0)) return '— / —';
+
+		let downloaded: number;
+		if (download.status === 'completed' || download.status === 'added_to_rd') {
+			downloaded = total;
+		} else if (
+			isMultipart(download) &&
+			download.status !== 'rd_downloading' &&
+			download.status !== 'processing_torrent'
+		) {
+			const files = download.files ?? [];
+			if (!files.length || files.some((file) => !(file.size && file.size > 0))) {
+				return `— / ${formatBytes(total)}`;
+			}
+			downloaded = files.reduce((sum, file) => {
+				const progress = file.status === 'completed' ? 100 : (file.progress ?? 0);
+				return sum + ((file.size ?? 0) * Math.min(Math.max(progress, 0), 100)) / 100;
+			}, 0);
+		} else {
+			downloaded = (total * Math.min(Math.max(download.progress || 0, 0), 100)) / 100;
+		}
+		return `${formatBytes(downloaded)} / ${formatBytes(total)}`;
 	}
 
 	function fileCountLabel(download: Download) {
@@ -164,54 +183,56 @@
 						>({orderedDownloads.length})</span
 					>
 				</h2>
-				{#if completedDownloads > 0}
-					<Button
-						variant="ghost"
-						size="xs"
-						class="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-destructive"
-						disabled={clearingCompleted}
-						onclick={() => (clearCompletedDialogOpen = true)}
-					>
-						{#if clearingCompleted}<CircleNotch class="size-3 animate-spin" />{:else}<Trash
-								class="size-3"
-							/>{/if}
-						<span>Clear done</span>
-					</Button>
-				{/if}
-				{#if activeDownloads > 0}
-					<Button
-						variant="ghost"
-						size="xs"
-						class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-						disabled={bulkBusy}
-						onclick={() => bulkAction('pause')}
-						title="Pause all active downloads"
-					>
-						<Pause class="size-3" /><span>Pause all</span>
-					</Button>
-					<Button
-						variant="ghost"
-						size="xs"
-						class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-						disabled={bulkBusy}
-						onclick={() => bulkAction('resume')}
-						title="Resume all paused downloads"
-					>
-						<Play class="size-3" /><span>Resume all</span>
-					</Button>
-				{/if}
-				{#if failedDownloads > 0}
-					<Button
-						variant="ghost"
-						size="xs"
-						class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-						disabled={bulkBusy}
-						onclick={() => bulkAction('retry')}
-						title="Retry all failed downloads"
-					>
-						<ArrowCounterClockwise class="size-3" /><span>Retry failed</span>
-					</Button>
-				{/if}
+				<div class="ml-auto flex flex-wrap items-center justify-end gap-1">
+					{#if completedDownloads > 0}
+						<Button
+							variant="ghost"
+							size="xs"
+							class="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-destructive"
+							disabled={clearingCompleted}
+							onclick={() => (clearCompletedDialogOpen = true)}
+						>
+							{#if clearingCompleted}<CircleNotch class="size-3 animate-spin" />{:else}<Trash
+									class="size-3"
+								/>{/if}
+							<span>Clear done</span>
+						</Button>
+					{/if}
+					{#if activeDownloads > 0}
+						<Button
+							variant="ghost"
+							size="xs"
+							class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+							disabled={bulkBusy}
+							onclick={() => bulkAction('pause')}
+							title="Pause all active downloads"
+						>
+							<Pause class="size-3" /><span>Pause all</span>
+						</Button>
+						<Button
+							variant="ghost"
+							size="xs"
+							class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+							disabled={bulkBusy}
+							onclick={() => bulkAction('resume')}
+							title="Resume all paused downloads"
+						>
+							<Play class="size-3" /><span>Resume all</span>
+						</Button>
+					{/if}
+					{#if failedDownloads > 0}
+						<Button
+							variant="ghost"
+							size="xs"
+							class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+							disabled={bulkBusy}
+							onclick={() => bulkAction('retry')}
+							title="Retry all failed downloads"
+						>
+							<ArrowCounterClockwise class="size-3" /><span>Retry failed</span>
+						</Button>
+					{/if}
+				</div>
 			</div>
 			<div class="mt-4 grid items-center gap-3 lg:grid-cols-5">
 				<div class="relative min-w-0 lg:col-span-3">
