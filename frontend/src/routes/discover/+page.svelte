@@ -969,6 +969,19 @@
 		<Dialog.Header>
 			<Dialog.Title>Select files for {selectionTaskName}</Dialog.Title>
 		</Dialog.Header>
+		<Button
+			variant="outline"
+			size="sm"
+			class="justify-self-start"
+			disabled={selectionLoading ||
+				selectionSubmitting ||
+				!selectionFiles.some((file) => file.id != null)}
+			onclick={() => {
+				selectedFileIds = selectionFiles
+					.map((file) => file.id)
+					.filter((id): id is number => id != null);
+			}}>Select all</Button
+		>
 		<div class="max-h-[55vh] overflow-y-auto">
 			{#if selectionLoading}
 				<div class="flex items-center justify-center gap-2 py-8 text-[13px] text-muted-foreground">

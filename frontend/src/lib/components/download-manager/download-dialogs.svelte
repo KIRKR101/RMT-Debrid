@@ -11,7 +11,7 @@
 		deleteDialogOpen = $bindable(),
 		deleteLocalFiles = $bindable(),
 		selectionDownload,
-		selectedFileIds,
+		selectedFileIds = $bindable(),
 		loadingSelection,
 		submittingSelection,
 		confirmClearCompleted,
@@ -104,6 +104,19 @@
 		<Dialog.Header>
 			<Dialog.Title>Select files for {selectionDownload?.name ?? 'torrent'}</Dialog.Title>
 		</Dialog.Header>
+		<Button
+			variant="outline"
+			size="sm"
+			class="justify-self-start"
+			disabled={loadingSelection ||
+				submittingSelection ||
+				!selectionDownload?.files?.some((file) => file.id != null)}
+			onclick={() => {
+				selectedFileIds = (selectionDownload?.files ?? [])
+					.map((file) => file.id)
+					.filter((id): id is number => id != null);
+			}}>Select all</Button
+		>
 		<div class="max-h-[55vh] overflow-y-auto">
 			{#if loadingSelection}
 				<div class="flex items-center justify-center gap-2 py-8 text-[13px] text-muted-foreground">

@@ -716,7 +716,7 @@
 			bind:deleteDialogOpen
 			bind:deleteLocalFiles
 			{selectionDownload}
-			{selectedFileIds}
+			bind:selectedFileIds
 			{loadingSelection}
 			{submittingSelection}
 			{confirmClearCompleted}
