@@ -1,78 +1,17 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import {
-		WarningCircle,
-		Clipboard,
-		Tray,
-		Link,
-		CircleNotch,
-		FolderOpen,
-		Pause,
-		Play,
-		Eye,
-		EyeSlash,
-		ArrowCounterClockwise,
-		ArrowFatLineUp,
-		MagnifyingGlass,
-		Trash,
-		Check,
-		X,
-		CaretRight
-	} from 'phosphor-svelte';
-
-	import * as Alert from '$lib/components/ui/alert';
-	import { Button } from '$lib/components/ui/button';
-	import * as Dialog from '$lib/components/ui/dialog';
-	import { Input } from '$lib/components/ui/input';
-	import * as Select from '$lib/components/ui/select';
-	import { Progress } from '$lib/components/ui/progress';
+	import AddDownload from '$lib/components/download-manager/add-download.svelte';
+	import DownloadQueue from '$lib/components/download-manager/download-queue.svelte';
+	import SetupScreen from '$lib/components/download-manager/setup-screen.svelte';
+	import LoginScreen from '$lib/components/download-manager/login-screen.svelte';
+	import DownloadDialogs from '$lib/components/download-manager/download-dialogs.svelte';
+	import { CircleNotch } from 'phosphor-svelte';
 	import * as Tooltip from '$lib/components/ui/tooltip';
-	import { Skeleton } from '$lib/components/ui/skeleton';
-	import * as Tabs from '$lib/components/ui/tabs';
-	import { Checkbox } from '$lib/components/ui/checkbox';
-	import StatusBadge from '$lib/components/status-badge.svelte';
-	import EmptyState from '$lib/components/empty-state.svelte';
-	import { statusKind } from '$lib/status';
-	import { formatBytes, formatAdaptiveMb, truncateMiddle, pathLabel } from '$lib/format';
+	import { formatBytes, pathLabel } from '$lib/format';
 	import { toast } from 'svelte-sonner';
 	import SiteHeader from '$lib/components/site-header.svelte';
-	import FolderPicker from '$lib/components/folder-picker.svelte';
 
-	type Download = {
-		id: string;
-		name: string;
-		type: string;
-		original_link?: string | null;
-		status: string;
-		progress: number;
-		added_time?: number;
-		added_time_str: string;
-		size_mb: number;
-		total_size_mb: number;
-		current_file_size_mb: number;
-		current_file_name?: string | null;
-		speed_mbps: number;
-		rd_total_size_bytes: number;
-		rd_speed_bps: number;
-		error_message?: string | null;
-		error_code?: number | null;
-		total_files: number;
-		completed_files: number;
-		output_path?: string | null;
-		seeders?: number | null;
-		rd_status?: string | null;
-		files?: FileEntry[];
-	};
-
-	type FileEntry = {
-		id?: number;
-		name?: string;
-		size?: number;
-		selected?: number;
-		progress?: number;
-		speed_mbps?: number;
-		status?: string;
-	};
+	import type { Download, FileEntry } from '$lib/components/download-manager/types';
 
 	let downloads = $state<Record<string, Download>>({});
 
@@ -88,7 +27,6 @@
 	let pendingCancelId = $state<string | null>(null);
 	let clearCompletedDialogOpen = $state(false);
 	let actionInFlight = $state<string | null>(null);
-	let expandedDownloads = $state<Record<string, boolean>>({});
 	let authenticated = $state(false);
 	let authChecked = $state(false);
 	let password = $state('');
@@ -213,9 +151,6 @@
 	let reconnectAttempts = 0;
 	let socketConnected = $state(false);
 
-	let activeFilter = $state<'all' | 'active' | 'completed' | 'failed'>('all');
-	let query = $state('');
-
 	const orderedDownloads = $derived(
 		Object.values(downloads).sort((a, b) => (b.added_time ?? 0) - (a.added_time ?? 0))
 	);
@@ -225,21 +160,6 @@
 	);
 	const failedDownloads = $derived(
 		orderedDownloads.filter((d) => d.status === 'failed' || d.status === 'rd_error').length
-	);
-
-	const filteredDownloads = $derived(
-		orderedDownloads
-			.filter((d) => {
-				if (activeFilter === 'active') return isActive(d.status);
-				if (activeFilter === 'completed') return d.status === 'completed';
-				if (activeFilter === 'failed') return d.status === 'failed' || d.status === 'rd_error';
-				return true;
-			})
-			.filter((d) => {
-				const q = query.trim().toLowerCase();
-				if (!q) return true;
-				return d.name.toLowerCase().includes(q) || d.status.toLowerCase().includes(q);
-			})
 	);
 
 	const linkType = $derived(classifyLink(link));
@@ -253,19 +173,6 @@
 		toast.success(message);
 	}
 
-	function formatSpeed(d: Download) {
-		const mbps = (d.speed_mbps || 0) + (d.rd_speed_bps || 0) / 1024 / 1024;
-		if (mbps <= 0) return '';
-		if (mbps < 1) return `${(mbps * 1024).toFixed(0)} KB/s`;
-		return `${mbps.toFixed(1)} MB/s`;
-	}
-
-	function formatSize(d: Download) {
-		if (d.size_mb > 0) return `${d.size_mb.toFixed(1)} MB`;
-		if (d.rd_total_size_bytes > 0) return formatBytes(d.rd_total_size_bytes);
-		return '';
-	}
-
 	function classifyLink(value: string) {
 		const trimmed = value.trim();
 		if (!trimmed) return 'empty' as const;
@@ -276,20 +183,6 @@
 
 	function isActive(status: string) {
 		return !['completed', 'added_to_rd', 'failed', 'cancelled', 'rd_error'].includes(status);
-	}
-
-	function barClass(status: string) {
-		const kind = statusKind(status);
-		if (kind === 'destructive') return '[&_[data-slot=progress-indicator]]:bg-destructive';
-		return '[&_[data-slot=progress-indicator]]:bg-foreground';
-	}
-
-	function railClass(status: string) {
-		const kind = statusKind(status);
-		if (kind === 'success') return 'ledger-rail is-done';
-		if (kind === 'destructive') return 'ledger-rail is-failed';
-		if (status === 'paused') return 'ledger-rail is-paused';
-		return 'ledger-rail';
 	}
 
 	async function request(path: string, init: RequestInit = {}) {
@@ -549,48 +442,12 @@
 		}
 	}
 
-	function isMultipart(download: Download) {
-		return download.total_files > 1;
-	}
-
-	function sizeLabel(download: Download) {
-		const total = download.total_size_mb || download.size_mb;
-		return (
-			formatAdaptiveMb(total) ||
-			formatAdaptiveMb(download.current_file_size_mb) ||
-			(download.rd_total_size_bytes > 0 ? formatBytes(download.rd_total_size_bytes) : '')
-		);
-	}
-
-	function fileCountLabel(download: Download) {
-		if (!isMultipart(download)) return '';
-		return download.status === 'completed'
-			? `${download.total_files} files`
-			: `${download.completed_files}/${download.total_files} files`;
-	}
-
-	function toggleExpanded(id: string) {
-		expandedDownloads[id] = !expandedDownloads[id];
-	}
-
 	function fileName(file: FileEntry) {
 		return (file.name ?? 'Unnamed file').split('/').pop() ?? 'Unnamed file';
 	}
 
 	function fileSize(file: FileEntry) {
 		return file.size && file.size > 0 ? formatBytes(file.size) : 'Size unknown';
-	}
-
-	function errorLabel(download: Download) {
-		if (!download.error_message) return '';
-		const clean = download.error_message
-			.replace(/^RD Error:\s*/i, '')
-			.replace(/\s*\(Code:\s*\d+\)/gi, '')
-			.replace(/\s*\(RD error code\s*\d+\)/gi, '')
-			.replaceAll('_', ' ')
-			.trim();
-		const message = clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : 'Real-Debrid error';
-		return `${message}${download.error_code != null ? ` (RD error code ${download.error_code})` : ''}`;
 	}
 
 	async function clearDownload(id: string, deleteLocal = false) {
@@ -765,413 +622,34 @@
 		<CircleNotch class="size-5 animate-spin text-muted-foreground" aria-label="Loading" />
 	</main>
 {:else if setupRequired}
-	<main class="min-h-dvh bg-background text-foreground">
-		<div class="mx-auto w-full max-w-3xl px-4 py-10 sm:px-8 sm:py-14">
-			<div class="mb-8">
-				<h1 class="text-2xl font-semibold tracking-tight text-foreground">Set up RMT-Debrid</h1>
-				<p class="mt-1 text-sm text-muted-foreground">
-					Connect Real-Debrid and choose where downloads are saved.
-				</p>
-			</div>
-			<form
-				class="grid gap-4"
-				onsubmit={(event) => {
-					event.preventDefault();
-					submitSetup();
-				}}
-			>
-				<section
-					aria-labelledby="setup-rd-heading"
-					class="rounded-lg border border-border bg-card p-5 sm:p-6"
-				>
-					<div class="flex items-baseline gap-2.5">
-						<h2 id="setup-rd-heading" class="text-sm font-semibold tracking-tight">Real-Debrid</h2>
-					</div>
-					<div class="mt-4 grid gap-1.5">
-						<label for="setup-key" class="text-[13px] leading-none font-medium">API key</label>
-						<div class="relative">
-							<Input
-								id="setup-key"
-								type="password"
-								bind:value={setupKey}
-								placeholder="Paste your API key"
-								autocomplete="off"
-								autofocus
-								aria-describedby="setup-key-help"
-								aria-invalid={setupError ? 'true' : undefined}
-								class={`h-11 border-transparent bg-muted/60 pr-10 font-mono text-[13px] ${setupError ? '!border-destructive/60 !bg-destructive/[0.04]' : ''}`}
-								oninput={() => {
-									if (setupError) setupError = '';
-									rdCheck = null;
-								}}
-								onblur={checkRdKey}
-							/>
-							<div class="absolute top-1/2 right-2 flex -translate-y-1/2 items-center gap-0.5">
-								<button
-									type="button"
-									onclick={pasteSetupKey}
-									aria-label="Paste from clipboard"
-									title="Paste from clipboard"
-									class="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground"
-								>
-									<Clipboard class="size-4" />
-								</button>
-							</div>
-						</div>
-						{#if rdCheck?.state !== 'ok'}
-							<p id="setup-key-help" class="text-xs leading-4 text-muted-foreground">
-								Get your key from
-								<a
-									href="https://real-debrid.com/apitoken"
-									target="_blank"
-									rel="noopener noreferrer"
-									class="underline underline-offset-2 hover:text-foreground">Real-Debrid →</a
-								>
-							</p>
-						{/if}
-						<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-							{#if rdCheck?.state === 'loading'}
-								<p class="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
-									<CircleNotch class="size-3.5 animate-spin" /> Checking…
-								</p>
-							{:else if rdCheck?.state === 'ok'}
-								<p class="flex items-center gap-1.5 text-xs text-foreground" role="status">
-									<Check class="size-3.5" aria-hidden="true" />
-									<span>Connected as {rdCheck.username}</span>
-								</p>
-							{:else if rdCheck?.state === 'error'}
-								<p class="text-xs text-destructive" role="alert">{rdCheck.message}</p>
-							{/if}
-						</div>
-					</div>
-				</section>
-
-				<section
-					aria-labelledby="setup-downloads-heading"
-					class="rounded-lg border border-border bg-card p-5"
-				>
-					<div class="flex items-baseline gap-2.5">
-						<h2 id="setup-downloads-heading" class="text-sm font-semibold tracking-tight">
-							Downloads
-						</h2>
-					</div>
-					<div class="mt-4 grid gap-4 sm:grid-cols-[4fr_1fr]">
-						<div class="grid min-w-0 gap-1.5">
-							<label for="setup-folder" class="text-[13px] leading-none font-medium"
-								>Download folder</label
-							>
-							<Input
-								id="setup-folder"
-								bind:value={setupFolder}
-								placeholder={setupDefaultFolder || 'Default folder'}
-								autocomplete="off"
-								spellcheck="false"
-								class="h-11 border-transparent bg-muted/60 font-mono text-[13px]"
-							/>
-						</div>
-						<div class="grid content-start gap-1.5">
-							<label for="setup-concurrent" class="text-[13px] leading-none font-medium"
-								>Concurrent limit</label
-							>
-							<Input
-								id="setup-concurrent"
-								type="number"
-								min="1"
-								max="20"
-								inputmode="numeric"
-								bind:value={setupConcurrent}
-								class="h-10 w-24 border-transparent bg-muted/60 tabular-nums"
-							/>
-						</div>
-					</div>
-				</section>
-
-				<details class="group/optional rounded-lg border border-border bg-card">
-					<summary
-						aria-labelledby="setup-optional-heading"
-						class="flex cursor-pointer items-baseline gap-2.5 p-4 [&::-webkit-details-marker]:hidden"
-					>
-						<CaretRight
-							class="size-3.5 shrink-0 self-center text-muted-foreground transition-transform duration-200 group-open/optional:rotate-90"
-							aria-hidden="true"
-						/>
-						<span
-							id="setup-optional-heading"
-							role="heading"
-							aria-level="2"
-							class="text-sm font-semibold tracking-tight">Optional settings</span
-						>
-					</summary>
-					<div class="divide-y divide-border border-t border-border">
-						<details class="group/option" name="setup-option">
-							<summary
-								class="flex cursor-pointer items-baseline gap-2.5 px-4 py-3 [&::-webkit-details-marker]:hidden"
-							>
-								<CaretRight
-									class="size-3.5 shrink-0 self-center text-muted-foreground transition-transform duration-200 group-open/option:rotate-90"
-									aria-hidden="true"
-								/>
-								<span class="text-sm font-medium">Password</span>
-							</summary>
-							<div class="grid gap-1.5 px-4 pb-4">
-								<label for="setup-password" class="text-[13px] leading-none font-medium"
-									>Password</label
-								>
-								<Input
-									id="setup-password"
-									type="password"
-									bind:value={setupPassword}
-									placeholder="Leave blank for no sign-in"
-									autocomplete="new-password"
-									class="h-10 border-transparent bg-muted/60 font-mono text-[13px]"
-								/>
-							</div>
-						</details>
-
-						<details class="group/option" name="setup-option">
-							<summary
-								aria-labelledby="setup-discover-heading"
-								class="flex cursor-pointer items-baseline gap-2.5 px-4 py-3 [&::-webkit-details-marker]:hidden"
-							>
-								<CaretRight
-									class="size-3.5 shrink-0 self-center text-muted-foreground transition-transform duration-200 group-open/option:rotate-90"
-									aria-hidden="true"
-								/>
-								<span
-									id="setup-discover-heading"
-									role="heading"
-									aria-level="2"
-									class="text-sm font-semibold tracking-tight"
-								>
-									Discovery
-								</span>
-							</summary>
-							<div class="px-4 pb-4">
-								<div class="grid gap-4">
-									<div class="grid gap-1.5">
-										<label for="setup-prowlarr-url" class="text-[13px] leading-none font-medium"
-											>Prowlarr URL</label
-										>
-										<Input
-											id="setup-prowlarr-url"
-											bind:value={setupProwlarrUrl}
-											type="url"
-											placeholder="http://localhost:9696"
-											autocomplete="off"
-											spellcheck="false"
-											class="h-10 border-transparent bg-muted/60 font-mono text-[13px]"
-										/>
-									</div>
-									<div class="grid gap-1.5">
-										<label for="setup-prowlarr-key" class="text-[13px] leading-none font-medium"
-											>Prowlarr API key</label
-										>
-										<Input
-											id="setup-prowlarr-key"
-											bind:value={setupProwlarrKey}
-											type="password"
-											placeholder="Found in Prowlarr → Settings → General"
-											autocomplete="off"
-											class="h-10 border-transparent bg-muted/60 font-mono text-[13px]"
-										/>
-									</div>
-									<div class="grid gap-1.5">
-										<label for="setup-torrentio-url" class="text-[13px] leading-none font-medium"
-											>Torrentio server</label
-										>
-										<Input
-											id="setup-torrentio-url"
-											bind:value={setupTorrentioUrl}
-											type="url"
-											placeholder="https://torrentio.strem.fun"
-											autocomplete="off"
-											spellcheck="false"
-											class="h-10 border-transparent bg-muted/60 font-mono text-[13px]"
-										/>
-										<p class="text-xs leading-4 text-muted-foreground">
-											Leave blank for the public server
-										</p>
-									</div>
-									<div class="grid gap-1.5">
-										<label for="setup-torrentio-filter" class="text-[13px] leading-none font-medium"
-											>Torrentio filter</label
-										>
-										<Input
-											id="setup-torrentio-filter"
-											bind:value={setupTorrentioFilter}
-											placeholder="Generated from the options below"
-											autocomplete="off"
-											spellcheck="false"
-											class="h-10 border-transparent bg-muted/60 font-mono text-[13px]"
-										/>
-										<div class="rounded-lg border border-border bg-muted/30 p-3">
-											<p class="text-xs font-medium text-foreground">Filter builder</p>
-											<p class="mt-0.5 text-xs leading-4 text-muted-foreground">
-												Decides which Torrentio results show up in Discover
-											</p>
-											<div class="mt-3 grid gap-1.5">
-												<span class="text-xs font-medium" id="builder-sort-label">Sort results</span
-												>
-												<Select.Root type="single" bind:value={builderSort} name="builder-sort">
-													<Select.Trigger
-														aria-labelledby="builder-sort-label"
-														class="h-8 w-full text-xs"
-														><span data-slot="select-value"
-															>{torrentioSorts.find((option) => option.value === builderSort)
-																?.label}</span
-														></Select.Trigger
-													>
-													<Select.Content>
-														{#each torrentioSorts as option}
-															<Select.Item value={option.value} label={option.label}
-																>{option.label}</Select.Item
-															>
-														{/each}
-													</Select.Content>
-												</Select.Root>
-											</div>
-											<fieldset class="mt-3 grid gap-1.5">
-												<legend class="text-xs font-medium">Hide these qualities</legend>
-												<div class="grid gap-1 sm:grid-cols-2">
-													{#each torrentioExcludes as option}
-														{@const checked = builderExcludes.includes(option.value)}
-														<button
-															type="button"
-															role="checkbox"
-															aria-checked={checked}
-															onclick={() => toggleBuilderExclude(option.value)}
-															title={option.hint}
-															class="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1.5 text-left text-[13px] hover:bg-muted"
-														>
-															<Checkbox
-																{checked}
-																tabindex={-1}
-																class="pointer-events-none"
-																aria-hidden="true"
-															/>
-															<span class="min-w-0 flex-1 truncate">{option.label}</span>
-															<span
-																class="hidden shrink-0 text-[11px] text-muted-foreground lg:inline"
-																>{option.hint}</span
-															>
-														</button>
-													{/each}
-												</div>
-											</fieldset>
-											<button
-												type="button"
-												role="checkbox"
-												aria-checked={builderUseRdKey}
-												onclick={() => (builderUseRdKey = !builderUseRdKey)}
-												class="mt-2 flex cursor-pointer items-center gap-2 rounded px-1.5 py-1.5 text-left text-[13px] hover:bg-muted"
-											>
-												<Checkbox
-													checked={builderUseRdKey}
-													tabindex={-1}
-													class="pointer-events-none"
-													aria-hidden="true"
-												/>
-												<span class="min-w-0 flex-1">Pass my Real-Debrid key to Torrentio</span>
-											</button>
-											<p class="-mt-0.5 px-1.5 text-xs leading-4 text-muted-foreground">
-												Lets Torrentio return links your account can use directly
-											</p>
-										</div>
-									</div>
-								</div>
-							</div>
-						</details>
-
-						<details class="group/option" name="setup-option">
-							<summary
-								aria-labelledby="setup-notify-heading"
-								class="flex cursor-pointer items-baseline gap-2.5 px-4 py-3 [&::-webkit-details-marker]:hidden"
-							>
-								<CaretRight
-									class="size-3.5 shrink-0 self-center text-muted-foreground transition-transform duration-200 group-open/option:rotate-90"
-									aria-hidden="true"
-								/>
-								<span
-									id="setup-notify-heading"
-									role="heading"
-									aria-level="2"
-									class="text-sm font-semibold tracking-tight"
-								>
-									Webhooks
-								</span>
-							</summary>
-							<div class="grid gap-1.5 px-4 pb-4">
-								<div class="grid gap-1.5">
-									<label for="setup-webhook" class="text-[13px] leading-none font-medium"
-										>Completion webhook</label
-									>
-									<div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-										<Input
-											id="setup-webhook"
-											bind:value={setupWebhookUrl}
-											type="url"
-											placeholder="https://ntfy.example.com/downloads"
-											autocomplete="off"
-											spellcheck="false"
-											class="h-10 border-transparent bg-muted/60 font-mono text-[13px]"
-										/>
-										<Button
-											type="button"
-											variant="outline"
-											size="sm"
-											class="h-7 text-xs"
-											disabled={!setupWebhookUrl.trim() || webhookTesting}
-											onclick={testSetupWebhook}
-										>
-											{#if webhookTesting}
-												<CircleNotch class="size-3.5 animate-spin" />
-												<span class="sm:hidden">Sending…</span>
-												<span class="hidden sm:inline">Testing…</span>
-											{:else}
-												<span class="sm:hidden">Send test</span>
-												<span class="hidden sm:inline">Test</span>
-											{/if}
-										</Button>
-										{#if webhookTest}
-											<p
-												class={webhookTest.ok
-													? 'text-xs text-foreground'
-													: 'text-xs text-destructive'}
-												role={webhookTest.ok ? 'status' : 'alert'}
-											>
-												{webhookTest.message}
-											</p>
-										{/if}
-									</div>
-									<p class="text-xs leading-4 text-muted-foreground">
-										Sent when a download finishes
-									</p>
-								</div>
-							</div>
-						</details>
-					</div>
-				</details>
-
-				{#if setupError}
-					<div
-						role="alert"
-						class="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2.5 text-[13px] leading-5 text-destructive"
-					>
-						<WarningCircle class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-						<p>{setupError}</p>
-					</div>
-				{/if}
-				<div class="grid gap-3 pt-1">
-					<Button type="submit" class="h-11 w-full" disabled={setupSaving || !setupKey.trim()}
-						>{#if setupSaving}<CircleNotch class="size-4 animate-spin" /> Saving…{:else}Continue{/if}</Button
-					>
-				</div>
-				<p class="text-center text-xs text-muted-foreground">
-					You can change these later in Settings
-				</p>
-			</form>
-		</div>
-	</main>
+	<SetupScreen
+		bind:setupKey
+		bind:setupFolder
+		bind:setupConcurrent
+		bind:setupPassword
+		bind:setupProwlarrUrl
+		bind:setupProwlarrKey
+		bind:setupTorrentioUrl
+		bind:setupTorrentioFilter
+		bind:setupWebhookUrl
+		bind:setupError
+		bind:rdCheck
+		bind:builderSort
+		bind:builderUseRdKey
+		{setupDefaultFolder}
+		{setupSaving}
+		{webhookTesting}
+		{webhookTest}
+		{builderExcludes}
+		{builderPreview}
+		{torrentioSorts}
+		{torrentioExcludes}
+		{submitSetup}
+		{checkRdKey}
+		{pasteSetupKey}
+		{testSetupWebhook}
+		{toggleBuilderExclude}
+	/>
 {:else if authChecked && authenticated}
 	<Tooltip.Provider>
 		<main class="min-h-dvh bg-background text-foreground">
@@ -1194,732 +672,73 @@
 					</div>
 				</div>
 
-				<!-- add download -->
-				<div class="console-strip px-3 py-3 sm:px-5 sm:py-4">
-					<div class="mb-3 flex items-center justify-between gap-3">
-						<p class="text-sm font-semibold tracking-tight text-foreground">New download</p>
-						<span class="shrink-0 font-mono text-[10px] tracking-wide text-muted-foreground"
-							>MAGNET / HTTP</span
-						>
-					</div>
-					<form
-						class="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center"
-						onsubmit={(e) => {
-							e.preventDefault();
-							addDownload();
-						}}
-					>
-						<div class="relative min-w-0 flex-1">
-							<Link
-								class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground"
-							/>
-							<Input
-								id="link-input"
-								class={`h-8 border-transparent bg-transparent pr-20 pl-10 font-mono text-[13px] placeholder:font-sans placeholder:text-[13px] ${linkType === 'invalid' ? '!border-destructive/60' : ''}`}
-								bind:value={link}
-								placeholder="Paste magnet or link…"
-								aria-label="Magnet or direct link"
-								aria-invalid={linkType === 'invalid' || !!formMessage}
-								aria-describedby="link-help"
-								autocomplete="off"
-								spellcheck="false"
-							/>
-							<div class="absolute top-1/2 right-2 flex -translate-y-1/2 items-center gap-0.5">
-								<button
-									type="button"
-									onclick={pasteLink}
-									aria-label="Paste from clipboard"
-									title="Paste from clipboard"
-									class="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground"
-								>
-									<Clipboard class="size-3.5" />
-								</button>
-								{#if link}
-									<button
-										type="button"
-										onclick={clearLink}
-										aria-label="Clear link"
-										class="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground"
-									>
-										<X class="size-3.5" />
-									</button>
-								{/if}
-							</div>
-						</div>
-						<Button
-							type="submit"
-							class="h-8 w-full shrink-0 px-4 text-[13px] sm:w-auto"
-							disabled={!canAdd || adding}
-						>
-							{#if adding}<CircleNotch class="size-3.5 animate-spin" />{/if}Add download
-						</Button>
-					</form>
-					<div class="mt-2">
-						<label for="download-destination" class="text-xs text-muted-foreground"
-							>Download folder (optional, on server)</label
-						>
-						<FolderPicker id="download-destination" bind:value={downloadFolder} />
-					</div>
-					<div class="mt-3 flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1">
-						{#if linkType === 'magnet'}
-							<span class="font-mono text-[11px] tracking-tight text-muted-foreground"
-								>magnet detected</span
-							>
-						{:else if linkType === 'direct'}
-							<span class="font-mono text-[11px] tracking-tight text-muted-foreground"
-								>direct link detected</span
-							>
-						{/if}
-						{#if formMessage}
-							<p id="link-help" class="text-[13px] text-destructive" role="alert">{formMessage}</p>
-						{:else if linkType === 'invalid'}
-							<p id="link-help" class="text-[13px] text-destructive" role="alert">
-								Enter a valid magnet or http(s) link
-							</p>
-						{:else}
-							<p id="link-help" class="text-[13px] text-muted-foreground">
-								Sent to Real-Debrid first, then pulled to this machine
-							</p>
-						{/if}
-					</div>
-				</div>
+				<AddDownload
+					bind:link
+					bind:downloadFolder
+					{formMessage}
+					{linkType}
+					{canAdd}
+					{adding}
+					{addDownload}
+					{pasteLink}
+					{clearLink}
+				/>
 
-				<!-- queue -->
-				<section aria-labelledby="downloads-heading" aria-busy={initialLoading}>
-					<div class="ledger">
-						<div class="border-b border-border px-4 py-4 sm:px-5">
-							<div class="section-heading flex-wrap">
-								<h2
-									id="downloads-heading"
-									class="text-sm font-semibold tracking-tight text-foreground"
-								>
-									Queue <span class="font-mono text-xs font-normal text-muted-foreground"
-										>({orderedDownloads.length})</span
-									>
-								</h2>
-								{#if completedDownloads > 0}
-									<Button
-										variant="ghost"
-										size="xs"
-										class="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-destructive"
-										disabled={clearingCompleted}
-										onclick={() => (clearCompletedDialogOpen = true)}
-									>
-										{#if clearingCompleted}<CircleNotch class="size-3 animate-spin" />{:else}<Trash
-												class="size-3"
-											/>{/if}
-										<span>Clear done</span>
-									</Button>
-								{/if}
-								{#if activeDownloads > 0}
-									<Button
-										variant="ghost"
-										size="xs"
-										class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-										disabled={bulkBusy}
-										onclick={() => bulkAction('pause')}
-										title="Pause all active downloads"
-									>
-										<Pause class="size-3" /><span>Pause all</span>
-									</Button>
-									<Button
-										variant="ghost"
-										size="xs"
-										class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-										disabled={bulkBusy}
-										onclick={() => bulkAction('resume')}
-										title="Resume all paused downloads"
-									>
-										<Play class="size-3" /><span>Resume all</span>
-									</Button>
-								{/if}
-								{#if failedDownloads > 0}
-									<Button
-										variant="ghost"
-										size="xs"
-										class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-										disabled={bulkBusy}
-										onclick={() => bulkAction('retry')}
-										title="Retry all failed downloads"
-									>
-										<ArrowCounterClockwise class="size-3" /><span>Retry failed</span>
-									</Button>
-								{/if}
-							</div>
-							<div class="mt-4 grid items-center gap-3 lg:grid-cols-5">
-								<div class="relative min-w-0 lg:col-span-3">
-									<MagnifyingGlass
-										class="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground"
-									/>
-									<Input
-										bind:value={query}
-										placeholder="Search downloads…"
-										aria-label="Search downloads"
-										class="h-8 border-transparent bg-muted/60 pr-8 pl-9 text-[13px] placeholder:text-[13px]"
-									/>
-									{#if query}
-										<button
-											type="button"
-											onclick={() => (query = '')}
-											aria-label="Clear search"
-											class="absolute top-1/2 right-2 grid size-6 -translate-y-1/2 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground"
-										>
-											<X class="size-3.5" />
-										</button>
-									{/if}
-								</div>
-								<Tabs.Root
-									value={activeFilter}
-									onValueChange={(v) => (activeFilter = v as typeof activeFilter)}
-									class="w-full lg:col-span-2"
-								>
-									<Tabs.List class="grid h-7 w-full grid-cols-4 bg-transparent p-0">
-										<Tabs.Trigger value="all" class="min-w-0 px-1 text-xs tabular-nums"
-											>All <span class="font-mono text-[11px] opacity-70"
-												>{orderedDownloads.length}</span
-											></Tabs.Trigger
-										>
-										<Tabs.Trigger value="active" class="min-w-0 px-1 text-xs tabular-nums"
-											>Active <span class="font-mono text-[11px] opacity-70">{activeDownloads}</span
-											></Tabs.Trigger
-										>
-										<Tabs.Trigger value="completed" class="min-w-0 px-1 text-xs tabular-nums"
-											>Done <span class="font-mono text-[11px] opacity-70"
-												>{completedDownloads}</span
-											></Tabs.Trigger
-										>
-										<Tabs.Trigger value="failed" class="min-w-0 px-1 text-xs tabular-nums"
-											>Failed <span class="font-mono text-[11px] opacity-70">{failedDownloads}</span
-											></Tabs.Trigger
-										>
-									</Tabs.List>
-								</Tabs.Root>
-							</div>
-						</div>
-						{#if initialLoading}
-							<div class="grid gap-1 py-2" aria-label="Loading downloads">
-								{#each [0, 1, 2] as i}
-									<div class="py-2">
-										<Skeleton class="h-3.5 w-2/3" />
-										<Skeleton class="mt-2 h-[5px] w-full" />
-									</div>
-								{/each}
-							</div>
-						{:else if orderedDownloads.length === 0}
-							<EmptyState
-								icon={Tray}
-								title="Queue is empty"
-								hint="Paste a link above. It will show up here."
-							/>
-						{:else if filteredDownloads.length === 0}
-							<EmptyState
-								icon={MagnifyingGlass}
-								title="No matches"
-								hint="Try a different search or filter."
-							/>
-						{:else}
-							<ul>
-								{#each filteredDownloads as download (download.id)}
-									<li class="ledger-row row-enter group">
-										<div class="flex items-center gap-1.5">
-											{#if isMultipart(download)}
-												<button
-													type="button"
-													class="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground"
-													aria-label={`${expandedDownloads[download.id] ? 'Collapse' : 'Expand'} file list`}
-													aria-expanded={expandedDownloads[download.id] ?? false}
-													onclick={() => toggleExpanded(download.id)}
-												>
-													<CaretRight
-														class={`size-3.5 transition-transform duration-200 ${expandedDownloads[download.id] ? 'rotate-90' : ''}`}
-													/>
-												</button>
-											{:else}
-												<span class="size-6 shrink-0" aria-hidden="true"></span>
-											{/if}
-											<div class="flex min-w-0 flex-1 items-center gap-1">
-												<p
-													class="min-w-0 shrink line-clamp-2 text-sm leading-5 font-medium tracking-tight"
-													title={download.name}
-												>
-													{download.name}
-												</p>
-												{#if download.original_link}
-													<Tooltip.Root>
-														<Tooltip.Trigger>
-															{#snippet child({ props })}
-																<Button
-																	{...props}
-																	variant="ghost"
-																	size="icon-sm"
-																	class="size-6 shrink-0 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
-																	aria-label={download.type === 'magnet'
-																		? 'Copy magnet link'
-																		: 'Copy download link'}
-																	onclick={() => copyOriginalLink(download)}
-																>
-																	{#if copiedLinkId === download.id}<Check
-																			class="size-3.5"
-																		/>{:else}<Link class="size-3.5" />{/if}
-																</Button>
-															{/snippet}
-														</Tooltip.Trigger>
-														<Tooltip.Content
-															>{download.type === 'magnet'
-																? 'Copy magnet link'
-																: 'Copy download link'}</Tooltip.Content
-														>
-													</Tooltip.Root>
-												{/if}
-											</div>
-											<StatusBadge status={download.status} class="shrink-0" />
-											<div class="flex shrink-0 items-center gap-0.5">
-												{#if !isActive(download.status)}
-													{#if download.status === 'failed' || download.status === 'rd_error'}
-														<Tooltip.Root>
-															<Tooltip.Trigger>
-																{#snippet child({ props })}
-																	<Button
-																		{...props}
-																		variant="ghost"
-																		size="icon-sm"
-																		class="size-6"
-																		aria-label="Retry download"
-																		onclick={() => downloadAction(download.id, 'resume')}
-																		><ArrowCounterClockwise class="size-3.5" /></Button
-																	>
-																{/snippet}
-															</Tooltip.Trigger>
-															<Tooltip.Content>Retry</Tooltip.Content>
-														</Tooltip.Root>
-													{/if}
-													{#if download.status === 'completed' && download.output_path}
-														<Tooltip.Root>
-															<Tooltip.Trigger>
-																{#snippet child({ props })}
-																	<Button
-																		{...props}
-																		variant="ghost"
-																		size="icon-sm"
-																		class="size-6"
-																		aria-label="Copy save path"
-																		onclick={() => copySavePath(download)}
-																		>{#if copiedPathId === download.id}<Check
-																				class="size-3.5"
-																			/>{:else}<FolderOpen class="size-3.5" />{/if}</Button
-																	>
-																{/snippet}
-															</Tooltip.Trigger>
-															<Tooltip.Content>Copy save path</Tooltip.Content>
-														</Tooltip.Root>
-													{/if}
-													<Tooltip.Root>
-														<Tooltip.Trigger>
-															{#snippet child({ props })}
-																<Button
-																	{...props}
-																	variant="ghost"
-																	size="icon-sm"
-																	class="size-6"
-																	aria-label="Remove download"
-																	onclick={() => requestDelete(download.id)}
-																	><Trash class="size-3.5" /></Button
-																>
-															{/snippet}
-														</Tooltip.Trigger>
-														<Tooltip.Content>Remove</Tooltip.Content>
-													</Tooltip.Root>
-												{:else}
-													{#if download.status === 'selecting_files'}
-														<Tooltip.Root>
-															<Tooltip.Trigger>
-																{#snippet child({ props })}
-																	<Button
-																		{...props}
-																		variant="ghost"
-																		size="icon-sm"
-																		class="size-8"
-																		aria-label="Choose files"
-																		onclick={() => void openSelection(download)}
-																		><FolderOpen class="size-3.5" /></Button
-																	>
-																{/snippet}
-															</Tooltip.Trigger>
-															<Tooltip.Content>Choose files</Tooltip.Content>
-														</Tooltip.Root>
-													{/if}
-													{#if download.status === 'downloading'}
-														<Tooltip.Root>
-															<Tooltip.Trigger>
-																{#snippet child({ props })}
-																	<Button
-																		{...props}
-																		variant="ghost"
-																		size="icon-sm"
-																		class="size-6"
-																		disabled={actionInFlight?.startsWith(`${download.id}:`)}
-																		aria-label="Pause download"
-																		onclick={() => downloadAction(download.id, 'pause')}
-																		><Pause class="size-3.5" /></Button
-																	>
-																{/snippet}
-															</Tooltip.Trigger>
-															<Tooltip.Content>Pause</Tooltip.Content>
-														</Tooltip.Root>
-													{:else if download.status === 'paused'}
-														<Tooltip.Root>
-															<Tooltip.Trigger>
-																{#snippet child({ props })}
-																	<Button
-																		{...props}
-																		variant="ghost"
-																		size="icon-sm"
-																		class="size-6"
-																		disabled={actionInFlight?.startsWith(`${download.id}:`)}
-																		aria-label="Resume download"
-																		onclick={() => downloadAction(download.id, 'resume')}
-																		><Play class="size-3.5" /></Button
-																	>
-																{/snippet}
-															</Tooltip.Trigger>
-															<Tooltip.Content>Resume</Tooltip.Content>
-														</Tooltip.Root>
-													{/if}
-													<Tooltip.Root>
-														<Tooltip.Trigger>
-															{#snippet child({ props })}
-																<Button
-																	{...props}
-																	variant="ghost"
-																	size="icon-sm"
-																	class="size-6"
-																	disabled={actionInFlight?.startsWith(`${download.id}:`)}
-																	aria-label="Cancel download"
-																	onclick={() => requestCancel(download.id)}
-																	><X class="size-3.5" /></Button
-																>
-															{/snippet}
-														</Tooltip.Trigger>
-														<Tooltip.Content>Cancel</Tooltip.Content>
-													</Tooltip.Root>
-												{/if}
-											</div>
-										</div>
-										<div class="pl-[30px]">
-											<div
-												class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs tabular-nums text-muted-foreground"
-											>
-												{#if fileCountLabel(download)}<span>{fileCountLabel(download)}</span>{/if}
-												{#if sizeLabel(download)}<span>{sizeLabel(download)}</span>{/if}
-												{#if formatSpeed(download)}<span class="text-foreground"
-														>{formatSpeed(download)}</span
-													>{/if}
-												{#if download.seeders != null && (download.status === 'rd_downloading' || download.status === 'processing_torrent')}
-													<span>{download.seeders} seeders</span>
-												{/if}
-												<span
-													class="ml-auto font-mono text-xs font-medium text-foreground tabular-nums"
-													>{download.progress.toFixed(0)}%</span
-												>
-											</div>
-											{#if isActive(download.status)}
-												<div class={railClass(download.status)} aria-hidden="true">
-													<span style={`width: ${Math.min(Math.max(download.progress, 0), 100)}%`}
-													></span>
-												</div>
-											{/if}
-											{#if isMultipart(download) && expandedDownloads[download.id]}
-												{#if download.status === 'completed'}
-													<ul
-														aria-label="Downloaded files"
-														class="mt-3 grid gap-0.5 rounded-lg border border-border px-3 py-2"
-													>
-														{#each download.files ?? [] as file}
-															<li class="flex items-center gap-2 py-1 text-[11px]">
-																<Check class="size-3.5 shrink-0 text-muted-foreground" />
-																<span
-																	class="min-w-0 flex-1 truncate font-mono text-muted-foreground"
-																	title={file.name}>{fileName(file)}</span
-																>
-																<span class="shrink-0 font-mono text-muted-foreground tabular-nums"
-																	>{fileSize(file)}</span
-																>
-															</li>
-														{/each}
-													</ul>
-												{:else}
-													<ul
-														aria-label="Download file progress"
-														class="mt-3 grid gap-2.5 rounded-lg border border-border px-3 py-2.5"
-													>
-														{#each download.files ?? [] as file}
-															<li>
-																<div class="flex items-baseline gap-2 text-[11px]">
-																	<span
-																		class="min-w-0 flex-1 line-clamp-2 font-mono text-muted-foreground"
-																		title={file.name}>{fileName(file)}</span
-																	>
-																	<span
-																		class="shrink-0 font-mono text-muted-foreground tabular-nums"
-																		>{fileSize(file)}{#if download.status !== 'rd_downloading'}
-																			· {(file.progress ?? 0).toFixed(0)}%{/if}</span
-																	>
-																</div>
-																{#if download.status !== 'rd_downloading'}
-																	<Progress
-																		value={file.progress ?? 0}
-																		max={100}
-																		class={`mt-1.5 h-[3px] ${barClass(file.status ?? download.status)}`}
-																		aria-label={`${fileName(file)} progress: ${(file.progress ?? 0).toFixed(0)} percent`}
-																	/>
-																{/if}
-															</li>
-														{/each}
-													</ul>
-												{/if}
-											{/if}
-											{#if download.output_path}
-												<p
-													class="mt-1.5 truncate font-mono text-[11px] text-muted-foreground/70"
-													title={pathLabel(download.output_path)}
-												>
-													{truncateMiddle(pathLabel(download.output_path), 56)}
-												</p>
-											{/if}
-
-											{#if download.error_message && download.status !== 'cancelled'}
-												<Alert.Root variant="destructive" class="mt-2.5 border-destructive/30">
-													<Alert.Description
-														class="flex items-start gap-1.5 text-xs leading-relaxed"
-														>{errorLabel(download)}</Alert.Description
-													>
-												</Alert.Root>
-											{/if}
-										</div>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					</div>
-				</section>
+				<DownloadQueue
+					bind:clearCompletedDialogOpen
+					{orderedDownloads}
+					{activeDownloads}
+					{completedDownloads}
+					{failedDownloads}
+					{initialLoading}
+					{clearingCompleted}
+					{bulkBusy}
+					{copiedLinkId}
+					{copiedPathId}
+					{actionInFlight}
+					{isActive}
+					{bulkAction}
+					{copyOriginalLink}
+					{copySavePath}
+					{downloadAction}
+					{requestDelete}
+					{openSelection}
+					{requestCancel}
+					{fileName}
+					{fileSize}
+				/>
 			</div>
 		</main>
-		<Dialog.Root bind:open={clearCompletedDialogOpen}>
-			<Dialog.Content class="sm:max-w-[380px]">
-				<div class="px-5 pt-5 pr-12 pb-4">
-					<Dialog.Header>
-						<div class="flex items-start gap-3">
-							<span
-								class="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"
-							>
-								<Trash class="size-3.5" />
-							</span>
-							<div class="grid gap-1 pt-0.5">
-								<Dialog.Title>Clear completed?</Dialog.Title>
-							</div>
-						</div>
-					</Dialog.Header>
-				</div>
-				<Dialog.Footer class="border-t border-border/60 bg-muted/20 px-5 py-3.5">
-					<Dialog.Close>
-						{#snippet child({ props })}
-							<Button variant="outline" size="sm" class="h-8" {...props}>Keep</Button>
-						{/snippet}
-					</Dialog.Close>
-					<Button size="sm" class="h-8" onclick={confirmClearCompleted}>Clear completed</Button>
-				</Dialog.Footer>
-			</Dialog.Content>
-		</Dialog.Root>
-
-		<Dialog.Root bind:open={cancelDialogOpen}>
-			<Dialog.Content class="sm:max-w-[380px]">
-				<div class="px-5 pt-5 pr-12 pb-4">
-					<Dialog.Header>
-						<div class="flex items-start gap-3">
-							<span
-								class="grid size-8 shrink-0 place-items-center rounded-full bg-destructive/10 text-destructive"
-							>
-								<WarningCircle class="size-3.5" />
-							</span>
-							<div class="grid gap-1 pt-0.5">
-								<Dialog.Title>Cancel download?</Dialog.Title>
-							</div>
-						</div>
-					</Dialog.Header>
-				</div>
-				<Dialog.Footer class="border-t border-border/60 bg-muted/20 px-5 py-3.5">
-					<Dialog.Close>
-						{#snippet child({ props })}
-							<Button variant="outline" size="sm" class="h-8" {...props}>Keep</Button>
-						{/snippet}
-					</Dialog.Close>
-					<Button variant="destructive" size="sm" class="h-8" onclick={confirmCancel}
-						>Cancel download</Button
-					>
-				</Dialog.Footer>
-			</Dialog.Content>
-		</Dialog.Root>
-
-		<Dialog.Root bind:open={selectionDialogOpen}>
-			<Dialog.Content showCloseButton={true} class="gap-3 p-4 sm:max-w-[520px]">
-				<Dialog.Header>
-					<Dialog.Title>Select files for {selectionDownload?.name ?? 'torrent'}</Dialog.Title>
-				</Dialog.Header>
-				<div class="max-h-[55vh] overflow-y-auto">
-					{#if loadingSelection}
-						<div
-							class="flex items-center justify-center gap-2 py-8 text-[13px] text-muted-foreground"
-						>
-							<CircleNotch class="size-3.5 animate-spin" /> Loading files…
-						</div>
-					{:else}
-						<div class="grid gap-1">
-							{#each selectionDownload?.files ?? [] as file}
-								{@const checked = file.id != null && selectedFileIds.includes(file.id)}
-								<button
-									type="button"
-									role="checkbox"
-									aria-checked={checked}
-									onclick={() => toggleFile(file.id)}
-									class="flex cursor-pointer items-center gap-3 rounded px-2 py-2 text-left text-[13px] hover:bg-muted"
-								>
-									<Checkbox
-										{checked}
-										tabindex={-1}
-										class="pointer-events-none"
-										aria-hidden="true"
-									/>
-									<span class="min-w-0 flex-1 truncate" title={file.name}>{fileName(file)}</span>
-									<span class="shrink-0 font-mono text-xs text-muted-foreground"
-										>{fileSize(file)}</span
-									>
-								</button>
-							{/each}
-						</div>
-					{/if}
-				</div>
-				<Dialog.Footer class="flex-row justify-between">
-					<Button variant="outline" size="sm" onclick={dismissSelection}>Choose later</Button>
-					<Button
-						size="sm"
-						disabled={loadingSelection || submittingSelection || !selectedFileIds.length}
-						onclick={submitSelection}
-						>{submittingSelection
-							? 'Starting…'
-							: `Start with ${selectedFileIds.length} selected`}</Button
-					>
-				</Dialog.Footer>
-			</Dialog.Content>
-		</Dialog.Root>
-
-		<Dialog.Root bind:open={deleteDialogOpen}>
-			<Dialog.Content class="gap-0 p-0 sm:max-w-[420px]">
-				<div class="px-5 pt-5 pr-12 pb-4">
-					<Dialog.Header>
-						<Dialog.Title>Remove download?</Dialog.Title>
-					</Dialog.Header>
-				</div>
-				<div class="px-5 pb-4">
-					<button
-						type="button"
-						role="checkbox"
-						aria-checked={deleteLocalFiles}
-						onclick={() => (deleteLocalFiles = !deleteLocalFiles)}
-						class="flex cursor-pointer items-center gap-2 text-left text-[13px]"
-					>
-						<Checkbox
-							checked={deleteLocalFiles}
-							tabindex={-1}
-							class="pointer-events-none"
-							aria-hidden="true"
-						/> Delete local files and partial data
-					</button>
-				</div>
-				<Dialog.Footer class="border-t border-border/60 bg-muted/20 px-5 py-3.5">
-					<Dialog.Close>
-						{#snippet child({ props })}<Button variant="outline" size="sm" {...props}>Keep</Button
-							>{/snippet}
-					</Dialog.Close>
-					<Button variant="destructive" size="sm" onclick={confirmDelete}>Remove</Button>
-				</Dialog.Footer>
-			</Dialog.Content>
-		</Dialog.Root>
+		<DownloadDialogs
+			bind:clearCompletedDialogOpen
+			bind:cancelDialogOpen
+			bind:selectionDialogOpen
+			bind:deleteDialogOpen
+			bind:deleteLocalFiles
+			{selectionDownload}
+			{selectedFileIds}
+			{loadingSelection}
+			{submittingSelection}
+			{confirmClearCompleted}
+			{confirmCancel}
+			{toggleFile}
+			{fileName}
+			{fileSize}
+			{dismissSelection}
+			{submitSelection}
+			{confirmDelete}
+		/>
 	</Tooltip.Provider>
 {:else if authChecked}
-	<main class="grid min-h-dvh place-items-center bg-background px-4 py-12 text-foreground sm:py-16">
-		<div class="w-full max-w-sm">
-			<div class="ledger p-5 sm:p-6">
-				<h1 class="text-lg font-semibold tracking-tight">Sign in</h1>
-				<p class="mt-1 text-[13px] text-muted-foreground">
-					Enter the household password to continue.
-				</p>
-				<form
-					class="mt-5 grid gap-3"
-					onsubmit={(event) => {
-						event.preventDefault();
-						login();
-					}}
-				>
-					<div class="grid gap-1.5">
-						<label for="login-password" class="text-[13px] font-medium">Password</label>
-						<div class="relative">
-							<Input
-								id="login-password"
-								type={showPassword ? 'text' : 'password'}
-								bind:value={password}
-								autocomplete="current-password"
-								autofocus
-								enterkeyhint="go"
-								aria-invalid={loginError ? 'true' : undefined}
-								aria-describedby={loginError ? 'login-error' : undefined}
-								class={`h-10 border-transparent bg-muted/60 ${capsLockOn ? 'pr-16' : 'pr-10'} ${loginError ? '!border-destructive/60 !bg-destructive/[0.04]' : ''}`}
-								onkeydown={handlePasswordKey}
-								onkeyup={handlePasswordKey}
-								onclick={handlePasswordPointer}
-								onfocus={handlePasswordFocus}
-								onblur={() => (capsLockOn = false)}
-								oninput={() => {
-									if (loginError) loginError = '';
-								}}
-							/>
-							<div class="absolute top-1/2 right-2 flex -translate-y-1/2 items-center gap-0.5">
-								{#if capsLockOn}
-									<span
-										role="status"
-										title="Caps lock is on"
-										aria-label="Caps lock is on"
-										class="grid size-7 place-items-center text-muted-foreground"
-									>
-										<ArrowFatLineUp class="size-4" aria-hidden="true" />
-									</span>
-								{/if}
-								<button
-									type="button"
-									onclick={() => (showPassword = !showPassword)}
-									aria-label={showPassword ? 'Hide password' : 'Show password'}
-									aria-pressed={showPassword}
-									class="grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground"
-								>
-									{#if showPassword}<EyeSlash class="size-4" />{:else}<Eye class="size-4" />{/if}
-								</button>
-							</div>
-						</div>
-					</div>
-					{#if loginError}
-						<div
-							id="login-error"
-							role="alert"
-							class="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2.5 text-[13px] leading-5 text-destructive"
-						>
-							<WarningCircle class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-							<p>{loginError}</p>
-						</div>
-					{/if}
-					<Button type="submit" class="h-10 w-full" disabled={loggingIn || !password}
-						>{#if loggingIn}<CircleNotch class="size-4 animate-spin" /> Signing in…{:else}Sign in{/if}</Button
-					>
-				</form>
-			</div>
-		</div>
-	</main>
+	<LoginScreen
+		bind:password
+		bind:showPassword
+		bind:capsLockOn
+		bind:loginError
+		{loggingIn}
+		{login}
+		{handlePasswordKey}
+		{handlePasswordPointer}
+		{handlePasswordFocus}
+	/>
 {/if}
