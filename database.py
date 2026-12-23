@@ -52,10 +52,11 @@ def get_session():
         yield session
 
 def save_task(task: DownloadTask):
-    with Session(engine) as session:
+    # All task fields are assigned in Python; retain them after commit without
+    # issuing a SELECT to refresh each progress update.
+    with Session(engine, expire_on_commit=False) as session:
         session.add(task)
         session.commit()
-        session.refresh(task)
     return task
 
 def delete_task_db(task_id: str):
