@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount, untrack } from 'svelte';
 	import {
 		Tray,
 		Link,
@@ -71,6 +72,66 @@
 		fileSize: (file: FileEntry) => string;
 	} = $props();
 	let expandedDownloads = $state<Record<string, boolean>>({});
+	let estimates = $state<Record<string, { status: string; label: string }>>({});
+
+	function estimate(download: Download): string {
+		let remaining: number;
+		let speed: number;
+		if (download.status === 'rd_downloading' || download.status === 'processing_torrent') {
+			remaining =
+				download.rd_total_size_bytes * (1 - Math.min(Math.max(download.progress, 0), 100) / 100);
+			speed = download.rd_speed_bps;
+		} else if (download.status === 'downloading') {
+			speed = download.speed_mbps * 1024 * 1024;
+			if (download.total_files > 1) {
+				const files = download.files ?? [];
+				if (!files.length || files.some((file) => !(file.size && file.size > 0))) return '—';
+				remaining = files.reduce((sum, file) => {
+					const progress = file.status === 'completed' ? 100 : (file.progress ?? 0);
+					return sum + (file.size ?? 0) * (1 - Math.min(Math.max(progress, 0), 100) / 100);
+				}, 0);
+			} else {
+				remaining =
+					(download.total_size_mb || download.size_mb || download.current_file_size_mb) *
+					1024 *
+					1024 *
+					(1 - Math.min(Math.max(download.progress, 0), 100) / 100);
+			}
+		} else return '—';
+		if (!Number.isFinite(remaining) || !Number.isFinite(speed) || remaining <= 0 || speed <= 0)
+			return '—';
+		const seconds = Math.ceil(remaining / speed);
+		if (seconds >= 86400 * 1000) return '>999d';
+		if (seconds >= 86400) return `${Math.ceil(seconds / 86400)}d`;
+		if (seconds >= 3600) return `${Math.ceil(seconds / 3600)}h`;
+		if (seconds >= 60) return `${Math.ceil(seconds / 60)}m`;
+		return `${seconds}s`;
+	}
+
+	// Seed new rows immediately, then sample all current transfers every ten seconds.
+	$effect(() => {
+		const downloads = orderedDownloads;
+		const previous = untrack(() => estimates);
+		estimates = Object.fromEntries(
+			downloads.map((download) => [
+				download.id,
+				previous[download.id]?.status === download.status
+					? previous[download.id]
+					: { status: download.status, label: estimate(download) }
+			])
+		);
+	});
+	onMount(() => {
+		const timer = setInterval(() => {
+			estimates = Object.fromEntries(
+				orderedDownloads.map((download) => [
+					download.id,
+					{ status: download.status, label: estimate(download) }
+				])
+			);
+		}, 10_000);
+		return () => clearInterval(timer);
+	});
 
 	let activeFilter = $state<'all' | 'active' | 'completed' | 'failed'>('all');
 	let query = $state('');
@@ -502,9 +563,20 @@
 								{#if download.seeders != null && (download.status === 'rd_downloading' || download.status === 'processing_torrent')}
 									<span>{download.seeders} seeders</span>
 								{/if}
-								<span class="ml-auto font-mono text-xs font-medium text-foreground tabular-nums"
-									>{download.progress.toFixed(0)}%</span
-								>
+								<span class="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
+									<span
+										class="w-[5ch] text-right"
+										aria-label={`Estimated time remaining: ${['downloading', 'rd_downloading', 'processing_torrent'].includes(download.status) ? (estimates[download.id]?.label ?? '—') : 'unavailable'}`}
+										>{['downloading', 'rd_downloading', 'processing_torrent'].includes(
+											download.status
+										)
+											? (estimates[download.id]?.label ?? '—')
+											: '—'}</span
+									>
+									<span class="w-[4ch] text-right font-medium text-foreground"
+										>{download.progress.toFixed(0)}%</span
+									>
+								</span>
 							</div>
 							{#if isActive(download.status)}
 								<div class={railClass(download.status)} aria-hidden="true">
