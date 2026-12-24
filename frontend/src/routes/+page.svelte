@@ -706,7 +706,6 @@
 					{openSelection}
 					{requestCancel}
 					{fileName}
-					{fileSize}
 				/>
 			</div>
 		</main>

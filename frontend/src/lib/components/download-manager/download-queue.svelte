@@ -47,8 +47,7 @@
 		requestDelete,
 		openSelection,
 		requestCancel,
-		fileName,
-		fileSize
+		fileName
 	}: {
 		clearCompletedDialogOpen: boolean;
 		orderedDownloads: Download[];
@@ -70,7 +69,6 @@
 		openSelection: (download: Download) => void;
 		requestCancel: (id: string) => void;
 		fileName: (file: FileEntry) => string;
-		fileSize: (file: FileEntry) => string;
 	} = $props();
 	let expandedDownloads = $state<Record<string, boolean>>({});
 	let estimates = $state<Record<string, { status: string; label: string }>>({});
@@ -214,6 +212,19 @@
 		return download.status === 'completed'
 			? `${download.total_files} files`
 			: `${download.completed_files}/${download.total_files} files`;
+	}
+
+	function fileSizeLabel(download: Download, file: FileEntry) {
+		const total = file.size != null && file.size > 0 ? file.size : null;
+		const completed = download.status === 'completed' || file.status === 'completed';
+		const rdTransfer =
+			download.status === 'rd_downloading' || download.status === 'processing_torrent';
+		const progress = completed ? 100 : rdTransfer ? null : file.progress;
+		const downloaded =
+			total != null && progress != null && Number.isFinite(progress)
+				? (total * Math.min(Math.max(progress, 0), 100)) / 100
+				: null;
+		return formatSizePair(downloaded, total);
 	}
 
 	function toggleExpanded(id: string) {
@@ -607,7 +618,7 @@
 													title={file.name}>{fileName(file)}</span
 												>
 												<span class="shrink-0 font-mono text-muted-foreground tabular-nums"
-													>{fileSize(file)}</span
+													>{fileSizeLabel(download, file)}</span
 												>
 											</li>
 										{/each}
@@ -624,12 +635,17 @@
 														class="min-w-0 flex-1 line-clamp-2 font-mono text-muted-foreground"
 														title={file.name}>{fileName(file)}</span
 													>
-													<span class="shrink-0 font-mono text-muted-foreground tabular-nums"
-														>{fileSize(file)}{#if download.status !== 'rd_downloading'}
-															· {(file.progress ?? 0).toFixed(0)}%{/if}</span
+													<span
+														class="inline-flex shrink-0 items-center gap-1.5 font-mono whitespace-nowrap text-muted-foreground tabular-nums"
 													>
+														<span>{fileSizeLabel(download, file)}</span>
+														{#if download.status !== 'rd_downloading' && download.status !== 'processing_torrent'}
+															<span aria-hidden="true">·</span>
+															<span>{(file.progress ?? 0).toFixed(0)}%</span>
+														{/if}
+													</span>
 												</div>
-												{#if download.status !== 'rd_downloading'}
+												{#if download.status !== 'rd_downloading' && download.status !== 'processing_torrent'}
 													<Progress
 														value={file.progress ?? 0}
 														max={100}
