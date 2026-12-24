@@ -24,7 +24,8 @@
 	import StatusBadge from '$lib/components/status-badge.svelte';
 	import EmptyState from '$lib/components/empty-state.svelte';
 	import { statusKind } from '$lib/status';
-	import { formatBytes, truncateMiddle, pathLabel } from '$lib/format';
+	import { truncateMiddle, pathLabel } from '$lib/format';
+	import { formatSize, formatSizePair } from './size-format';
 	import type { Download, FileEntry } from './types';
 	let {
 		clearCompletedDialogOpen = $bindable(),
@@ -152,16 +153,9 @@
 	);
 
 	function formatSpeed(d: Download) {
-		const mbps = (d.speed_mbps || 0) + (d.rd_speed_bps || 0) / 1024 / 1024;
-		if (mbps <= 0) return '';
-		if (mbps < 1) return `${(mbps * 1024).toFixed(0)} KB/s`;
-		return `${mbps.toFixed(1)} MB/s`;
-	}
-
-	function formatSize(d: Download) {
-		if (d.size_mb > 0) return `${d.size_mb.toFixed(1)} MB`;
-		if (d.rd_total_size_bytes > 0) return formatBytes(d.rd_total_size_bytes);
-		return '';
+		const bytesPerSecond = (d.speed_mbps || 0) * 1024 * 1024 + (d.rd_speed_bps || 0);
+		if (bytesPerSecond <= 0) return '';
+		return `${formatSize(bytesPerSecond)}/s`;
 	}
 
 	function barClass(status: string) {
@@ -182,11 +176,16 @@
 		return download.total_files > 1;
 	}
 
-	function sizeLabel(download: Download) {
-		const total =
+	function totalSize(download: Download) {
+		return (
 			(download.total_size_mb || download.size_mb || download.current_file_size_mb) * 1024 * 1024 ||
-			download.rd_total_size_bytes;
-		if (!(total > 0)) return '— / —';
+			download.rd_total_size_bytes
+		);
+	}
+
+	function sizeLabel(download: Download) {
+		const total = totalSize(download);
+		if (!(total > 0)) return formatSizePair(null, null);
 
 		let downloaded: number;
 		if (download.status === 'completed' || download.status === 'added_to_rd') {
@@ -198,7 +197,7 @@
 		) {
 			const files = download.files ?? [];
 			if (!files.length || files.some((file) => !(file.size && file.size > 0))) {
-				return `— / ${formatBytes(total)}`;
+				return formatSizePair(null, total);
 			}
 			downloaded = files.reduce((sum, file) => {
 				const progress = file.status === 'completed' ? 100 : (file.progress ?? 0);
@@ -207,7 +206,7 @@
 		} else {
 			downloaded = (total * Math.min(Math.max(download.progress || 0, 0), 100)) / 100;
 		}
-		return `${formatBytes(downloaded)} / ${formatBytes(total)}`;
+		return formatSizePair(downloaded, total);
 	}
 
 	function fileCountLabel(download: Download) {
@@ -553,15 +552,26 @@
 						</div>
 						<div class="pl-[30px]">
 							<div
-								class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs tabular-nums text-muted-foreground"
+								class="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-xs tabular-nums text-muted-foreground"
 							>
-								{#if fileCountLabel(download)}<span>{fileCountLabel(download)}</span>{/if}
-								{#if sizeLabel(download)}<span>{sizeLabel(download)}</span>{/if}
-								{#if formatSpeed(download)}<span class="text-foreground"
-										>{formatSpeed(download)}</span
+								<span class="shrink-0 whitespace-nowrap" title={sizeLabel(download)}
+									>{sizeLabel(download)}</span
+								>
+								{#if formatSpeed(download)}<span
+										class="inline-flex shrink-0 items-center gap-x-1.5 whitespace-nowrap"
+										><span aria-hidden="true">·</span><span class="text-foreground"
+											>{formatSpeed(download)}</span
+										></span
 									>{/if}
 								{#if download.seeders != null && (download.status === 'rd_downloading' || download.status === 'processing_torrent')}
-									<span>{download.seeders} seeders</span>
+									<span class="inline-flex shrink-0 items-center gap-x-1.5 whitespace-nowrap"
+										><span aria-hidden="true">·</span><span>{download.seeders} seeders</span></span
+									>
+								{/if}
+								{#if fileCountLabel(download)}
+									<span class="inline-flex shrink-0 items-center gap-x-1.5 whitespace-nowrap"
+										><span aria-hidden="true">·</span><span>{fileCountLabel(download)}</span></span
+									>
 								{/if}
 								<span class="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
 									<span

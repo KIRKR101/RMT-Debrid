@@ -7,7 +7,8 @@
 	import DownloadDialogs from '$lib/components/download-manager/download-dialogs.svelte';
 	import { CircleNotch } from 'phosphor-svelte';
 	import * as Tooltip from '$lib/components/ui/tooltip';
-	import { formatBytes, pathLabel } from '$lib/format';
+	import { pathLabel } from '$lib/format';
+	import { formatSize } from '$lib/components/download-manager/size-format';
 	import { toast } from 'svelte-sonner';
 	import SiteHeader from '$lib/components/site-header.svelte';
 
@@ -447,7 +448,7 @@
 	}
 
 	function fileSize(file: FileEntry) {
-		return file.size && file.size > 0 ? formatBytes(file.size) : 'Size unknown';
+		return file.size && file.size > 0 ? formatSize(file.size) : 'Size unknown';
 	}
 
 	async function clearDownload(id: string, deleteLocal = false) {
@@ -663,8 +664,8 @@
 						</h1>
 						<p class="mt-1 font-mono text-xs tabular-nums text-muted-foreground">
 							{#if orderedDownloads.length}
-								{activeDownloads} active / {completedDownloads} done{#if failedDownloads}
-									/ {failedDownloads} failed{/if}
+								{activeDownloads} active / {completedDownloads} done{#if failedDownloads}{' / '}{failedDownloads}
+									failed{/if}
 							{:else}
 								Paste a magnet or direct link to start.
 							{/if}
