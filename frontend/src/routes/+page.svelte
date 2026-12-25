@@ -21,12 +21,10 @@
 	let formMessage = $state('');
 
 	let adding = $state(false);
-	let clearingCompleted = $state(false);
 	let bulkBusy = $state(false);
 	let initialLoading = $state(true);
 	let cancelDialogOpen = $state(false);
 	let pendingCancelId = $state<string | null>(null);
-	let clearCompletedDialogOpen = $state(false);
 	let actionInFlight = $state<string | null>(null);
 	let authenticated = $state(false);
 	let authChecked = $state(false);
@@ -155,13 +153,11 @@
 	const orderedDownloads = $derived(
 		Object.values(downloads).sort((a, b) => (b.added_time ?? 0) - (a.added_time ?? 0))
 	);
-	const activeDownloads = $derived(orderedDownloads.filter((d) => isActive(d.status)).length);
-	const completedDownloads = $derived(
-		orderedDownloads.filter((d) => d.status === 'completed').length
+	const queueDownloads = $derived(
+		orderedDownloads.filter((d) => isActive(d.status))
 	);
-	const failedDownloads = $derived(
-		orderedDownloads.filter((d) => d.status === 'failed' || d.status === 'rd_error').length
-	);
+	const activeDownloads = $derived(queueDownloads.filter((d) => isActive(d.status)).length);
+	const historyDownloads = $derived(orderedDownloads.length - queueDownloads.length);
 
 	const linkType = $derived(classifyLink(link));
 	const canAdd = $derived(linkType === 'magnet' || linkType === 'direct');
@@ -476,14 +472,6 @@
 		pendingDeleteId = null;
 	}
 
-	async function clearCompleted() {
-		const targets = orderedDownloads.filter((d) => d.status === 'completed');
-		if (!targets.length) return;
-		clearingCompleted = true;
-		await Promise.all(targets.map((d) => clearDownload(d.id)));
-		clearingCompleted = false;
-	}
-
 	async function bulkAction(action: 'pause' | 'resume' | 'cancel' | 'retry') {
 		if (bulkBusy) return;
 		bulkBusy = true;
@@ -507,11 +495,6 @@
 		} finally {
 			bulkBusy = false;
 		}
-	}
-
-	async function confirmClearCompleted() {
-		clearCompletedDialogOpen = false;
-		await clearCompleted();
 	}
 
 	function requestCancel(id: string) {
@@ -664,8 +647,7 @@
 						</h1>
 						<p class="mt-1 font-mono text-xs tabular-nums text-muted-foreground">
 							{#if orderedDownloads.length}
-								{activeDownloads} active / {completedDownloads} done{#if failedDownloads}{' / '}{failedDownloads}
-									failed{/if}
+								{activeDownloads} active / {historyDownloads} in history
 							{:else}
 								Paste a magnet or direct link to start.
 							{/if}
@@ -686,13 +668,9 @@
 				/>
 
 				<DownloadQueue
-					bind:clearCompletedDialogOpen
-					{orderedDownloads}
+					orderedDownloads={queueDownloads}
 					{activeDownloads}
-					{completedDownloads}
-					{failedDownloads}
 					{initialLoading}
-					{clearingCompleted}
 					{bulkBusy}
 					{copiedLinkId}
 					{copiedPathId}
@@ -710,7 +688,6 @@
 			</div>
 		</main>
 		<DownloadDialogs
-			bind:clearCompletedDialogOpen
 			bind:cancelDialogOpen
 			bind:selectionDialogOpen
 			bind:deleteDialogOpen
@@ -719,7 +696,6 @@
 			bind:selectedFileIds
 			{loadingSelection}
 			{submittingSelection}
-			{confirmClearCompleted}
 			{confirmCancel}
 			{toggleFile}
 			{fileName}

@@ -3,6 +3,7 @@
 
 	const links = [
 		{ href: '/', label: 'Downloads' },
+		{ href: '/history', label: 'History' },
 		{ href: '/discover', label: 'Discover' },
 		{ href: '/torrents', label: 'Torrents' }
 	];

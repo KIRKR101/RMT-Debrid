@@ -1,11 +1,10 @@
 <script lang="ts">
-	import { WarningCircle, CircleNotch, Trash } from 'phosphor-svelte';
+	import { WarningCircle, CircleNotch } from 'phosphor-svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import type { Download, FileEntry } from './types';
 	let {
-		clearCompletedDialogOpen = $bindable(),
 		cancelDialogOpen = $bindable(),
 		selectionDialogOpen = $bindable(),
 		deleteDialogOpen = $bindable(),
@@ -14,7 +13,6 @@
 		selectedFileIds = $bindable(),
 		loadingSelection,
 		submittingSelection,
-		confirmClearCompleted,
 		confirmCancel,
 		toggleFile,
 		fileName,
@@ -23,7 +21,6 @@
 		submitSelection,
 		confirmDelete
 	}: {
-		clearCompletedDialogOpen: boolean;
 		cancelDialogOpen: boolean;
 		selectionDialogOpen: boolean;
 		deleteDialogOpen: boolean;
@@ -32,7 +29,6 @@
 		selectedFileIds: number[];
 		loadingSelection: boolean;
 		submittingSelection: boolean;
-		confirmClearCompleted: () => void;
 		confirmCancel: () => void;
 		toggleFile: (id?: number) => void;
 		fileName: (file: FileEntry) => string;
@@ -42,33 +38,6 @@
 		confirmDelete: () => void;
 	} = $props();
 </script>
-
-<Dialog.Root bind:open={clearCompletedDialogOpen}>
-	<Dialog.Content class="sm:max-w-[380px]">
-		<div class="px-5 pt-5 pr-12 pb-4">
-			<Dialog.Header>
-				<div class="flex items-start gap-3">
-					<span
-						class="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"
-					>
-						<Trash class="size-3.5" />
-					</span>
-					<div class="grid gap-1 pt-0.5">
-						<Dialog.Title>Clear completed?</Dialog.Title>
-					</div>
-				</div>
-			</Dialog.Header>
-		</div>
-		<Dialog.Footer class="border-t border-border/60 bg-muted/20 px-5 py-3.5">
-			<Dialog.Close>
-				{#snippet child({ props })}
-					<Button variant="outline" size="sm" class="h-8" {...props}>Keep</Button>
-				{/snippet}
-			</Dialog.Close>
-			<Button size="sm" class="h-8" onclick={confirmClearCompleted}>Clear completed</Button>
-		</Dialog.Footer>
-	</Dialog.Content>
-</Dialog.Root>
 
 <Dialog.Root bind:open={cancelDialogOpen}>
 	<Dialog.Content class="sm:max-w-[380px]">

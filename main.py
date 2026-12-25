@@ -725,6 +725,49 @@ async def bulk_clear_completed(auth=Depends(verify_api_key)):
     return {"removed": removed}
 
 
+HISTORY_STATUSES = {"completed", "added_to_rd", "failed", "rd_error", "cancelled"}
+
+
+@app.delete("/api/downloads/history")
+async def clear_download_history(
+    from_time: Optional[float] = Query(default=None, ge=0),
+    to_time: Optional[float] = Query(default=None, ge=0),
+    auth=Depends(verify_api_key),
+):
+    """Remove terminal download records, optionally limited to a time range."""
+    if from_time is not None and to_time is not None and from_time > to_time:
+        raise HTTPException(status_code=400, detail="Start date must be before end date")
+    removed = 0
+    for task in database.get_all_tasks():
+        if task.status not in HISTORY_STATUSES:
+            continue
+        if from_time is not None and task.added_time < from_time:
+            continue
+        if to_time is not None and task.added_time >= to_time:
+            continue
+        await manager.cancel_task(task.id)
+        if database.delete_task_db(task.id):
+            manager.tasks.pop(task.id, None)
+            manager.runtime_states.pop(task.id, None)
+            removed += 1
+    await broadcast_state_update()
+    return {"removed": removed}
+
+
+@app.delete("/api/downloads/history/{download_id}")
+async def delete_history_item(download_id: str, auth=Depends(verify_api_key)):
+    task = database.get_task(download_id)
+    if not task or task.status not in HISTORY_STATUSES:
+        raise HTTPException(status_code=404, detail="History item not found")
+    await manager.cancel_task(download_id)
+    if database.delete_task_db(download_id):
+        manager.tasks.pop(download_id, None)
+        manager.runtime_states.pop(download_id, None)
+        await broadcast_state_update()
+        return {"success": True}
+    raise HTTPException(status_code=404, detail="History item not found")
+
+
 @app.get("/api/version")
 async def version():
     return {"version": config.APP_VERSION, "data_dir": str(config.DATA_DIR)}

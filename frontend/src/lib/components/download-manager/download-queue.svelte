@@ -20,7 +20,6 @@
 	import { Progress } from '$lib/components/ui/progress';
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import * as Tabs from '$lib/components/ui/tabs';
 	import StatusBadge from '$lib/components/status-badge.svelte';
 	import EmptyState from '$lib/components/empty-state.svelte';
 	import { statusKind } from '$lib/status';
@@ -28,13 +27,9 @@
 	import { formatSize, formatSizePair } from './size-format';
 	import type { Download, FileEntry } from './types';
 	let {
-		clearCompletedDialogOpen = $bindable(),
 		orderedDownloads,
 		activeDownloads,
-		completedDownloads,
-		failedDownloads,
 		initialLoading,
-		clearingCompleted,
 		bulkBusy,
 		copiedLinkId,
 		copiedPathId,
@@ -49,13 +44,9 @@
 		requestCancel,
 		fileName
 	}: {
-		clearCompletedDialogOpen: boolean;
 		orderedDownloads: Download[];
 		activeDownloads: number;
-		completedDownloads: number;
-		failedDownloads: number;
 		initialLoading: boolean;
-		clearingCompleted: boolean;
 		bulkBusy: boolean;
 		copiedLinkId: string | null;
 		copiedPathId: string | null;
@@ -132,18 +123,10 @@
 		return () => clearInterval(timer);
 	});
 
-	let activeFilter = $state<'all' | 'active' | 'completed' | 'failed'>('all');
 	let query = $state('');
 
 	const filteredDownloads = $derived(
-		orderedDownloads
-			.filter((d) => {
-				if (activeFilter === 'active') return isActive(d.status);
-				if (activeFilter === 'completed') return d.status === 'completed';
-				if (activeFilter === 'failed') return d.status === 'failed' || d.status === 'rd_error';
-				return true;
-			})
-			.filter((d) => {
+		orderedDownloads.filter((d) => {
 				const q = query.trim().toLowerCase();
 				if (!q) return true;
 				return d.name.toLowerCase().includes(q) || d.status.toLowerCase().includes(q);
@@ -259,20 +242,6 @@
 					>
 				</h2>
 				<div class="ml-auto flex flex-wrap items-center justify-end gap-1">
-					{#if completedDownloads > 0}
-						<Button
-							variant="ghost"
-							size="xs"
-							class="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-destructive"
-							disabled={clearingCompleted}
-							onclick={() => (clearCompletedDialogOpen = true)}
-						>
-							{#if clearingCompleted}<CircleNotch class="size-3 animate-spin" />{:else}<Trash
-									class="size-3"
-								/>{/if}
-							<span>Clear done</span>
-						</Button>
-					{/if}
 					{#if activeDownloads > 0}
 						<Button
 							variant="ghost"
@@ -293,18 +262,6 @@
 							title="Resume all paused downloads"
 						>
 							<Play class="size-3" /><span>Resume all</span>
-						</Button>
-					{/if}
-					{#if failedDownloads > 0}
-						<Button
-							variant="ghost"
-							size="xs"
-							class="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-							disabled={bulkBusy}
-							onclick={() => bulkAction('retry')}
-							title="Retry all failed downloads"
-						>
-							<ArrowCounterClockwise class="size-3" /><span>Retry failed</span>
 						</Button>
 					{/if}
 				</div>
@@ -331,30 +288,6 @@
 						</button>
 					{/if}
 				</div>
-				<Tabs.Root
-					value={activeFilter}
-					onValueChange={(v) => (activeFilter = v as typeof activeFilter)}
-					class="w-full lg:col-span-2"
-				>
-					<Tabs.List class="grid h-7 w-full grid-cols-4 bg-transparent p-0">
-						<Tabs.Trigger value="all" class="min-w-0 px-1 text-xs tabular-nums"
-							>All <span class="font-mono text-[11px] opacity-70">{orderedDownloads.length}</span
-							></Tabs.Trigger
-						>
-						<Tabs.Trigger value="active" class="min-w-0 px-1 text-xs tabular-nums"
-							>Active <span class="font-mono text-[11px] opacity-70">{activeDownloads}</span
-							></Tabs.Trigger
-						>
-						<Tabs.Trigger value="completed" class="min-w-0 px-1 text-xs tabular-nums"
-							>Done <span class="font-mono text-[11px] opacity-70">{completedDownloads}</span
-							></Tabs.Trigger
-						>
-						<Tabs.Trigger value="failed" class="min-w-0 px-1 text-xs tabular-nums"
-							>Failed <span class="font-mono text-[11px] opacity-70">{failedDownloads}</span
-							></Tabs.Trigger
-						>
-					</Tabs.List>
-				</Tabs.Root>
 			</div>
 		</div>
 		{#if initialLoading}
