@@ -156,6 +156,10 @@
 		return `${formatSize(bytesPerSecond)}/s`;
 	}
 
+	function displayProgress(progress: number, completed: boolean) {
+		return completed ? 100 : Math.min(Math.round(Math.max(progress, 0)), 99);
+	}
+
 	function barClass(status: string) {
 		const kind = statusKind(status);
 		if (kind === 'destructive') return '[&_[data-slot=progress-indicator]]:bg-destructive';
@@ -595,7 +599,10 @@
 											: '—'}</span
 									>
 									<span class="w-[4ch] text-right font-medium text-foreground"
-										>{download.progress.toFixed(0)}%</span
+										>{displayProgress(
+											download.progress,
+											download.status === 'completed' || download.status === 'added_to_rd'
+										)}%</span
 									>
 								</span>
 							</div>
@@ -641,7 +648,12 @@
 														<span>{fileSizeLabel(download, file)}</span>
 														{#if download.status !== 'rd_downloading' && download.status !== 'processing_torrent'}
 															<span aria-hidden="true">·</span>
-															<span>{(file.progress ?? 0).toFixed(0)}%</span>
+															<span
+																>{displayProgress(
+																	file.progress ?? 0,
+																	file.status === 'completed'
+																)}%</span
+															>
 														{/if}
 													</span>
 												</div>
@@ -650,7 +662,7 @@
 														value={file.progress ?? 0}
 														max={100}
 														class={`mt-1.5 h-[3px] ${barClass(file.status ?? download.status)}`}
-														aria-label={`${fileName(file)} progress: ${(file.progress ?? 0).toFixed(0)} percent`}
+														aria-label={`${fileName(file)} progress: ${displayProgress(file.progress ?? 0, file.status === 'completed')} percent`}
 													/>
 												{/if}
 											</li>
