@@ -328,6 +328,12 @@ class FileSelection(BaseModel):
     file_ids: List[int] = Field(min_length=1, max_length=10000)
 
 
+class DownloadCreate(BaseModel):
+    link: str = Field(min_length=1, max_length=16384, description="HTTP(S) URL or magnet link")
+    download_folder: Optional[str] = Field(default=None, max_length=1024, description="Destination folder on the server")
+    source: Literal["auto", "rd", "http"] = Field(default="auto", description="How to handle HTTP(S) links")
+
+
 class DiscoveryDownload(BaseModel):
     info_hash: str = Field(pattern=r"^[0-9a-fA-F]{40}$")
     download_folder: Optional[str] = Field(default=None, max_length=1024)
@@ -1343,6 +1349,87 @@ async def delete_download(download_id: str, delete_local: bool = False, auth=Dep
         return {"success": True, "warnings": warnings}
 
     raise HTTPException(status_code=404, detail="Task not found")
+
+# --- Public JSON download API ---
+
+def _api_download(download_id: str) -> models.DownloadTask:
+    task = manager.get_task(download_id) or database.get_task(download_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Download not found")
+    return task
+
+
+def _api_runtime_task(download_id: str) -> models.DownloadTask:
+    task = _api_download(download_id)
+    if manager.get_task(download_id) is None:
+        manager.tasks[download_id] = task
+        manager.runtime_states[download_id] = models.RuntimeState()
+    return task
+
+
+@app.get("/api/v1/downloads", tags=["Downloads API"])
+async def list_api_downloads(status: Optional[str] = Query(default=None), auth=Depends(verify_api_key)):
+    """List downloads, optionally filtering by exact status."""
+    tasks = {task.id: task for task in database.get_all_tasks()}
+    tasks.update(manager.tasks)
+    downloads = sorted(tasks.values(), key=lambda task: task.added_time, reverse=True)
+    return {"downloads": [task.to_dict() for task in downloads if status is None or task.status == status]}
+
+
+@app.post("/api/v1/downloads", status_code=202, tags=["Downloads API"])
+async def create_api_download(payload: DownloadCreate, response: Response, auth=Depends(verify_api_key)):
+    """Queue an HTTP(S) or magnet link and start it in the background."""
+    result = await add_new_download(link=payload.link, download_folder=payload.download_folder,
+                                    source=payload.source, auth=auth)
+    response.headers["Location"] = f"/api/v1/downloads/{result['id']}"
+    return _api_download(result["id"]).to_dict()
+
+
+@app.get("/api/v1/downloads/{download_id}", tags=["Downloads API"])
+async def get_api_download(download_id: str, auth=Depends(verify_api_key)):
+    """Get current state, progress, errors and destination for a download."""
+    return _api_download(download_id).to_dict()
+
+
+@app.get("/api/v1/downloads/{download_id}/files", tags=["Downloads API"])
+async def api_download_files(download_id: str, auth=Depends(verify_api_key)):
+    """List the files in a torrent download."""
+    return await get_download_files(download_id, auth=auth)
+
+
+@app.post("/api/v1/downloads/{download_id}/files", tags=["Downloads API"])
+async def api_select_download_files(download_id: str, selection: FileSelection, auth=Depends(verify_api_key)):
+    """Select files when a torrent is waiting for a selection."""
+    return await select_download_files(download_id, selection, auth=auth)
+
+
+@app.post("/api/v1/downloads/{download_id}/{action}", tags=["Downloads API"])
+async def control_api_download(download_id: str, action: Literal["pause", "resume", "start", "retry", "cancel"], auth=Depends(verify_api_key)):
+    """Pause a local transfer, resume or retry a download, or cancel it."""
+    task = _api_runtime_task(download_id)
+    allowed = {
+        "pause": {"downloading"},
+        "resume": {"paused"},
+        "start": {"paused", "failed", "rd_error", "cancelled"},
+        "retry": {"failed", "rd_error", "cancelled"},
+        "cancel": {"pending", "starting", "unrestricting", "downloading", "paused", "processing_torrent", "waiting_rd", "rd_downloading", "selecting_files"},
+    }
+    if task.status not in allowed[action]:
+        raise HTTPException(status_code=409, detail=f"Cannot {action} a download with status '{task.status}'")
+    if action == "pause":
+        await manager.pause_task(download_id)
+    elif action == "cancel":
+        await manager.cancel_task(download_id)
+    else:
+        await manager.resume_task(download_id)
+    return task.to_dict()
+
+
+@app.delete("/api/v1/downloads/{download_id}", tags=["Downloads API"])
+async def delete_api_download(download_id: str, delete_local: bool = False, auth=Depends(verify_api_key)):
+    """Remove a download and its Real-Debrid torrent; optionally delete local files."""
+    return await delete_download(download_id, delete_local=delete_local, auth=auth)
+
 
 # --- WebSocket ---
 

@@ -1,3 +1,4 @@
+import asyncio
 import os
 import plistlib
 import subprocess
@@ -107,6 +108,61 @@ class HttpDownloadTests(unittest.IsolatedAsyncioTestCase):
             result = await main.add_new_download(link="https://example.test/file", download_folder=None, auth=None, source="http")
         self.assertEqual(result["status"], "accepted")
         self.assertEqual(register.await_args.args[0].type, "http")
+
+
+class DownloadApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_json_create_inspect_pause_resume_and_cancel(self):
+        manager = DownloadManager()
+        transport = httpx.ASGITransport(app=main.app)
+        with patch.object(main, "manager", manager), \
+             patch.object(config, "APP_PASSWORD", ""), \
+             patch.object(config, "RD_API_KEY", ""), \
+             patch("downloader.save_task"), \
+             patch.object(manager, "start_task", new_callable=AsyncMock), \
+             patch.object(database, "get_all_tasks", return_value=[]):
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                created = await client.post("/api/v1/downloads", json={"link": "https://example.test/file", "download_folder": "/tmp/api-downloads"})
+                self.assertEqual(created.status_code, 202)
+                task_id = created.json()["id"]
+                self.assertEqual(created.headers["location"], f"/api/v1/downloads/{task_id}")
+                self.assertEqual(created.json()["download_folder"], "/tmp/api-downloads")
+                self.assertEqual((await client.get(f"/api/v1/downloads/{task_id}")).json()["type"], "http")
+                self.assertEqual(len((await client.get("/api/v1/downloads?status=pending")).json()["downloads"]), 1)
+                self.assertEqual((await client.post(f"/api/v1/downloads/{task_id}/resume")).status_code, 409)
+                manager.tasks[task_id].status = "downloading"
+                paused = await client.post(f"/api/v1/downloads/{task_id}/pause")
+                self.assertEqual(paused.json()["status"], "paused")
+                self.assertFalse(manager.runtime_states[task_id].resume_event.is_set())
+                self.assertEqual((await client.post(f"/api/v1/downloads/{task_id}/resume")).status_code, 200)
+                self.assertTrue(manager.runtime_states[task_id].resume_event.is_set())
+                self.assertEqual((await client.post(f"/api/v1/downloads/{task_id}/cancel")).json()["status"], "cancelled")
+                self.assertEqual((await client.get("/api/v1/downloads/missing")).status_code, 404)
+
+    async def test_json_api_requires_authentication_when_configured(self):
+        with patch.object(config, "APP_PASSWORD", "password"), patch.object(config, "API_KEY", "api-secret"):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
+                self.assertEqual((await client.get("/api/v1/downloads")).status_code, 401)
+                with patch.object(database, "get_all_tasks", return_value=[]), patch.object(main.manager, "tasks", {}):
+                    self.assertEqual((await client.get("/api/v1/downloads", headers={"X-API-Key": "api-secret"})).status_code, 200)
+
+    async def test_delete_preserves_local_files_by_default_and_surfaces_warnings(self):
+        with patch.object(config, "APP_PASSWORD", ""), \
+             patch.object(main, "delete_download", new_callable=AsyncMock, return_value={"success": True, "warnings": ["Remote cleanup failed"]}) as delete:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
+                response = await client.delete("/api/v1/downloads/abc")
+                self.assertEqual(response.json()["warnings"], ["Remote cleanup failed"])
+                self.assertFalse(delete.await_args.kwargs["delete_local"])
+                await client.delete("/api/v1/downloads/abc?delete_local=true")
+                self.assertTrue(delete.await_args.kwargs["delete_local"])
+
+    async def test_torrent_selection_route_and_validation(self):
+        with patch.object(config, "APP_PASSWORD", ""), \
+             patch.object(main, "select_download_files", new_callable=AsyncMock, return_value={"success": True}) as select:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
+                response = await client.post("/api/v1/downloads/abc/files", json={"file_ids": [1, 2]})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(select.await_args.args[1].file_ids, [1, 2])
+                self.assertEqual((await client.post("/api/v1/downloads", json={"link": "https://example.test", "source": "bad"})).status_code, 422)
 
 
 class CoreTests(unittest.TestCase):
@@ -431,6 +487,53 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             await manager.notify_webhook("download.completed", task)
         self.assertEqual(client.post.await_count, 3)
         self.assertTrue(any("delivery failed" in message for message in logs.output))
+
+    async def test_retry_waits_for_failed_worker_and_starts_once(self):
+        manager = DownloadManager()
+        task = DownloadTask(id="retry-race", type="http", original_link="https://example.test/file", status="failed")
+        runtime = RuntimeState()
+        manager.tasks[task.id] = task
+        manager.runtime_states[task.id] = runtime
+        release = asyncio.Event()
+        restarted = asyncio.Event()
+
+        async def finishing_worker():
+            await release.wait()
+
+        async def new_worker(_task):
+            restarted.set()
+
+        runtime.task_handle = asyncio.create_task(finishing_worker())
+        with patch("downloader.save_task"), patch.object(manager, "process_http_link", new=new_worker):
+            first = asyncio.create_task(manager.resume_task(task.id))
+            second = asyncio.create_task(manager.resume_task(task.id))
+            await asyncio.sleep(0)
+            self.assertEqual(task.status, "failed")
+            self.assertFalse(restarted.is_set())
+            release.set()
+            await asyncio.gather(first, second)
+            await runtime.task_handle
+        self.assertTrue(restarted.is_set())
+        self.assertEqual(task.status, "pending")
+        self.assertEqual(task.retry_count, 1)
+
+    async def test_cancelled_retry_does_not_cancel_finishing_worker(self):
+        manager = DownloadManager()
+        task = DownloadTask(id="retry-cancel", type="http", original_link="https://example.test/file", status="failed")
+        runtime = RuntimeState()
+        manager.tasks[task.id] = task
+        manager.runtime_states[task.id] = runtime
+        release = asyncio.Event()
+        runtime.task_handle = asyncio.create_task(release.wait())
+        retry = asyncio.create_task(manager.resume_task(task.id))
+        await asyncio.sleep(0)
+        retry.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await retry
+        self.assertFalse(runtime.task_handle.cancelled())
+        release.set()
+        await runtime.task_handle
+        self.assertEqual(task.status, "failed")
 
     async def test_resume_restarts_paused_task_after_server_restart(self):
         database.create_db_and_tables()

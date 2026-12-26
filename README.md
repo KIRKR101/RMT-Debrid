@@ -139,6 +139,62 @@ endpoints under `/api/auth`, and torrent file selection through
 `GET`/`POST /api/download/{id}/files`. Explicit local-file deletion uses
 `DELETE /api/download/{id}?delete_local=true`.
 
+## Download API
+
+The versioned JSON API is available at `/api/v1/downloads`. Interactive API
+reference and schemas are at `/docs`. Downloads start as soon as they are
+accepted; `202 Accepted` means they have been queued, not that the file exists
+on disk yet. Poll the download resource for its status and `error_message`.
+
+If authentication is enabled, configure `API_KEY` (or `RMT_API_TOKENS`) and
+send an `X-API-Key` header. The browser session cookie also works. Without an
+application password the API is accessible without authentication, so restrict
+network access accordingly. The Real-Debrid API key is separate from the API
+key used to access RMT-Debrid.
+
+Create a download, optionally specifying a destination directory on the server:
+
+```sh
+curl -X POST http://localhost:8000/api/v1/downloads \
+  -H 'Content-Type: application/json' -H 'X-API-Key: YOUR_API_KEY' \
+  -d '{"link":"https://example.com/file.zip","download_folder":"/downloads/movies"}'
+```
+
+The response contains the download object and a `Location` header. Omit
+`download_folder` to use the configured default. The `source` field can be
+`auto` (default), `http`, or `rd`; it controls HTTP link routing. Magnet links
+require Real-Debrid and use it regardless of `source`.
+
+```sh
+# List all downloads, or filter by status (for example: downloading, completed, failed).
+curl -H 'X-API-Key: YOUR_API_KEY' http://localhost:8000/api/v1/downloads
+curl -H 'X-API-Key: YOUR_API_KEY' 'http://localhost:8000/api/v1/downloads?status=downloading'
+
+# Inspect a download and its progress, destination, or failure reason.
+curl -H 'X-API-Key: YOUR_API_KEY' http://localhost:8000/api/v1/downloads/DOWNLOAD_ID
+
+# Pause a local transfer; resume it, retry a failure, or cancel it.
+curl -X POST -H 'X-API-Key: YOUR_API_KEY' http://localhost:8000/api/v1/downloads/DOWNLOAD_ID/pause
+curl -X POST -H 'X-API-Key: YOUR_API_KEY' http://localhost:8000/api/v1/downloads/DOWNLOAD_ID/resume
+curl -X POST -H 'X-API-Key: YOUR_API_KEY' http://localhost:8000/api/v1/downloads/DOWNLOAD_ID/retry
+curl -X POST -H 'X-API-Key: YOUR_API_KEY' http://localhost:8000/api/v1/downloads/DOWNLOAD_ID/cancel
+```
+
+Pause applies while a local transfer is `downloading`; it does not pause a
+torrent on Real-Debrid. `resume` accepts paused downloads; `retry` accepts
+failed, Real-Debrid-error, or cancelled downloads. `start` is an alias that
+accepts either group. These actions can continue in the background after the
+response; inspect the resource for the current state. Invalid transitions return
+`409`, missing downloads return `404`, and invalid request bodies return `422`.
+Cancel stops the local task but keeps its record and any local partial file.
+
+For a torrent in `selecting_files`, get
+`/api/v1/downloads/DOWNLOAD_ID/files` and POST a JSON body such as
+`{"file_ids":[1,2]}` to the same URL. To remove a download record and its
+associated Real-Debrid torrent, send `DELETE /api/v1/downloads/DOWNLOAD_ID`.
+Local files are retained unless `?delete_local=true` is supplied. Deletion
+returns a `warnings` list if remote or local cleanup could not be completed.
+
 ## Webhooks
 
 RMT-Debrid can send an HTTP `POST` request when download lifecycle events occur.

@@ -328,17 +328,29 @@ class DownloadManager:
         runtime = self.runtime_states.get(task_id)
         if runtime and task:
             if task.status in ("failed", "rd_error", "cancelled"):
-                task.status = "pending"
-                task.error_message = None
-                task.cleanup_error = None
-                task.retry_count += 1
-                task.last_retry_time = time.time()
-                runtime.cancel_event = asyncio.Event()
-                runtime.resume_event = asyncio.Event()
-                runtime.resume_event.set()
-                await self.start_task(task_id)
-                save_task(task)
-                await self.broadcast_update(task, force=True)
+                # The terminal update can reach clients before its worker has
+                # finished broadcasting or sending webhooks. Do not reset the
+                # task or replace its events until that worker has exited.
+                async with runtime.retry_lock:
+                    previous = runtime.task_handle
+                    if previous and not previous.done():
+                        await asyncio.shield(asyncio.gather(previous, return_exceptions=True))
+                    if (self.tasks.get(task_id) is not task or
+                            self.runtime_states.get(task_id) is not runtime or
+                            task.status not in ("failed", "rd_error", "cancelled")):
+                        return
+                    task.status = "pending"
+                    task.error_message = None
+                    task.cleanup_error = None
+                    task.retry_count += 1
+                    task.last_retry_time = time.time()
+                    runtime.cancel_event = asyncio.Event()
+                    runtime.resume_event = asyncio.Event()
+                    runtime.resume_event.set()
+                    runtime.shutdown_requested = False
+                    await self.start_task(task_id)
+                    save_task(task)
+                    await self.broadcast_update(task, force=True)
                 return
 
             # A paused task has no live worker after an application restart.

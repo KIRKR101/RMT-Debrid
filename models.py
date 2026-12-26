@@ -51,6 +51,7 @@ class DownloadTask(SQLModel, table=True):
 class RuntimeState:
     def __init__(self):
         self.task_handle: Optional[asyncio.Task] = None
+        self.retry_lock: asyncio.Lock = asyncio.Lock()
         self.cancel_event: asyncio.Event = asyncio.Event()
         self.resume_event: asyncio.Event = asyncio.Event()
         self.resume_event.set() # Start un-paused
