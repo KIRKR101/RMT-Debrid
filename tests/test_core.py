@@ -24,6 +24,91 @@ from models import DownloadTask, RuntimeState  # noqa: E402
 import main  # noqa: E402
 
 
+class HttpDownloadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_host_patterns_are_cached_and_select_matching_links(self):
+        response = httpx.Response(200, json=[r"/(http|https):\/\/(\w+\.)?example\.com\/file\/[0-9]+/"], request=httpx.Request("GET", "https://api.real-debrid.com/"))
+        client = AsyncMock()
+        client.get.return_value = response
+        with patch.object(rd_api, "http_client", client), \
+             patch.object(rd_api, "_host_patterns", None), \
+             patch.object(rd_api, "_host_patterns_expiry", 0.0):
+            self.assertTrue(await rd_api.matches_supported_host("https://example.com/file/123"))
+            self.assertFalse(await rd_api.matches_supported_host("https://example.com/other"))
+            client.get.assert_awaited_once()
+            self.assertNotIn("headers", client.get.await_args.kwargs)
+
+    async def test_auto_routes_matches_and_plain_links(self):
+        with patch.object(config, "RD_API_KEY", "key"), \
+             patch.object(rd_api, "matches_supported_host", new_callable=AsyncMock, side_effect=[True, False]), \
+             patch.object(main.manager, "register_task", new_callable=AsyncMock) as register, \
+             patch.object(main.manager, "start_task", new_callable=AsyncMock):
+            await main.add_new_download(link="https://example.test/file", download_folder=None, auth=None)
+            await main.add_new_download(link="https://example.test/plain", download_folder=None, auth=None)
+        self.assertEqual([call.args[0].type for call in register.await_args_list], ["direct", "http"])
+
+    async def test_auto_without_key_does_not_fetch_host_patterns(self):
+        with patch.object(config, "RD_API_KEY", ""), \
+             patch.object(rd_api, "matches_supported_host", new_callable=AsyncMock) as match, \
+             patch.object(main.manager, "register_task", new_callable=AsyncMock) as register, \
+             patch.object(main.manager, "start_task", new_callable=AsyncMock):
+            await main.add_new_download(link="https://example.test/file", download_folder=None, auth=None)
+        match.assert_not_awaited()
+        self.assertEqual(register.await_args.args[0].type, "http")
+
+    async def test_http_download_without_real_debrid(self):
+        with tempfile.TemporaryDirectory() as folder:
+            task = DownloadTask(id="http-test", type="http", original_link="https://example.test/file%20name.txt?token=x", download_folder=folder)
+            manager = DownloadManager()
+            manager.runtime_states[task.id] = RuntimeState()
+            client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"hello")))
+            with patch("downloader.httpx.AsyncClient", return_value=client), \
+                 patch("downloader.save_task"), \
+                 patch.object(rd_api, "unrestrict_link", new_callable=AsyncMock) as unrestrict, \
+                 patch.object(rd_api, "http_client", None):
+                await manager.process_http_link(task)
+            self.assertEqual(task.status, "completed")
+            with open(os.path.join(folder, "file name.txt"), "rb") as downloaded:
+                self.assertEqual(downloaded.read(), b"hello")
+            unrestrict.assert_not_awaited()
+
+    async def test_disconnected_server_reports_actionable_failure(self):
+        def disconnect(request):
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.", request=request)
+
+        with tempfile.TemporaryDirectory() as folder:
+            task = DownloadTask(id="broken-http", type="http", original_link="https://example.test/file", download_folder=folder)
+            manager = DownloadManager()
+            manager.runtime_states[task.id] = RuntimeState()
+            manager.update_callback = AsyncMock()
+            client = httpx.AsyncClient(transport=httpx.MockTransport(disconnect))
+            with patch("downloader.httpx.AsyncClient", return_value=client), patch("downloader.save_task"):
+                await manager.process_http_link(task)
+            self.assertEqual(task.status, "failed")
+            self.assertIn("Check the link", task.error_message)
+            self.assertIn("closed the connection", task.error_message)
+            self.assertEqual(manager.update_callback.await_args.args[0].status, "failed")
+
+    async def test_http_not_found_reports_actionable_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            task = DownloadTask(id="missing-http", type="http", original_link="https://example.test/file", download_folder=folder)
+            manager = DownloadManager()
+            manager.runtime_states[task.id] = RuntimeState()
+            client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(404)))
+            with patch("downloader.httpx.AsyncClient", return_value=client), patch("downloader.save_task"):
+                await manager.process_http_link(task)
+            self.assertEqual(task.status, "failed")
+            self.assertIn("HTTP 404", task.error_message)
+            self.assertIn("new one", task.error_message)
+
+    async def test_http_api_does_not_require_real_debrid(self):
+        with patch.object(config, "RD_API_KEY", ""), \
+             patch.object(main.manager, "register_task", new_callable=AsyncMock) as register, \
+             patch.object(main.manager, "start_task", new_callable=AsyncMock):
+            result = await main.add_new_download(link="https://example.test/file", download_folder=None, auth=None, source="http")
+        self.assertEqual(result["status"], "accepted")
+        self.assertEqual(register.await_args.args[0].type, "http")
+
+
 class CoreTests(unittest.TestCase):
     def test_folder_browser_lists_only_directories_and_parent(self):
         with tempfile.TemporaryDirectory() as root:

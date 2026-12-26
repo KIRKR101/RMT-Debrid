@@ -1,6 +1,6 @@
 # RMT-Debrid
 
-A web interface built with FastAPI and WebSockets to manage downloads via your Real-Debrid account. It allows adding direct HTTP(S) links and magnet links, monitors progress on Real-Debrid, and downloads the resulting files directly to the host machine.
+A web interface built with FastAPI and WebSockets to manage downloads via your Real-Debrid account. It supports ordinary HTTP(S) downloads as well as links and magnets processed through Real-Debrid, and downloads files to the host machine.
 
 ![RMT-Debrid UI](https://github.com/user-attachments/assets/e614a98e-1831-470a-af3e-58020fae91f7)
 
@@ -256,3 +256,5 @@ Invoke-RestMethod `
 ```
 
 Do not send real filenames, paths, or tokens to a public testing endpoint.
+
+HTTP(S) links are routed automatically: when a Real-Debrid key is configured, recognized hoster links are unrestricted through Real-Debrid, while other links download directly. Host patterns are cached for 24 hours; if the list is unavailable, cached patterns are used, or the link is downloaded directly if no cache exists. Without a key, HTTP(S) links download directly. API clients can override detection with `source=rd` or `source=http` in `POST /api/download`. Magnets always use Real-Debrid.

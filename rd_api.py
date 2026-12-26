@@ -1,4 +1,6 @@
 import logging
+import re
+import time
 import httpx
 from typing import Optional, Dict, List
 import config
@@ -10,6 +12,56 @@ HTTPX_TIMEOUT = httpx.Timeout(30.0, connect=30.0, read=90.0)
 # Managed by lifecycle in main.py
 http_client: Optional[httpx.AsyncClient] = None
 last_error: Optional[Dict] = None
+
+
+# Real-Debrid returns PCRE expressions delimited by slashes. Cache the
+# compiled patterns in memory; keep a stale copy if a refresh fails.
+_host_patterns = None
+_host_patterns_expiry = 0.0
+_HOST_PATTERNS_TTL = 24 * 60 * 60
+_HOST_PATTERNS_RETRY = 60
+
+
+def _compile_host_pattern(value: str):
+    if not isinstance(value, str) or not value.startswith("/"):
+        raise ValueError("Invalid host expression")
+    end = value.rfind("/")
+    if end <= 0:
+        raise ValueError("Invalid host expression delimiter")
+    modifiers = value[end + 1:]
+    if any(flag not in "imsx" for flag in modifiers):
+        raise ValueError("Unsupported host expression modifier")
+    flags = sum({"i": re.I, "m": re.M, "s": re.S, "x": re.X}[flag] for flag in set(modifiers))
+    return re.compile(value[1:end].replace(r"\/", "/"), flags)
+
+
+async def matches_supported_host(link: str) -> bool:
+    """Match a URL against cached Real-Debrid host patterns, without authentication."""
+    global _host_patterns, _host_patterns_expiry
+    now = time.monotonic()
+    if now >= _host_patterns_expiry:
+        try:
+            if http_client is None:
+                raise RuntimeError("HTTP client not initialized")
+            response = await http_client.get(f"{RD_API_HOST}/hosts/regex", timeout=10.0)
+            response.raise_for_status()
+            values = response.json()
+            if not isinstance(values, list) or not values:
+                raise ValueError("Invalid host expression list")
+            patterns = []
+            for value in values:
+                try:
+                    patterns.append(_compile_host_pattern(value))
+                except (ValueError, re.error, TypeError):
+                    logging.warning("Skipping unsupported Real-Debrid host expression")
+            if not patterns:
+                raise ValueError("No usable host expressions")
+            _host_patterns = patterns
+            _host_patterns_expiry = now + _HOST_PATTERNS_TTL
+        except (httpx.HTTPError, ValueError, RuntimeError) as exc:
+            logging.warning("Could not refresh Real-Debrid host expressions: %s", exc)
+            _host_patterns_expiry = now + _HOST_PATTERNS_RETRY
+    return any(pattern.match(link) for pattern in (_host_patterns or []))
 
 
 def is_infringing(response: object) -> bool:

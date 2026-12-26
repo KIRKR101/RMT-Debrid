@@ -1,5 +1,4 @@
 import os
-import os
 import re
 import time
 import asyncio
@@ -10,7 +9,7 @@ import httpx
 import aiofiles
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 from typing import Optional, Dict, Literal, List, Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import urlparse, unquote
 
 import config
 from config import CHUNK_SIZE
@@ -32,6 +31,34 @@ RD_ERROR_MESSAGES = {
     33: "Torrent already active", 34: "Too many requests", 35: "Infringing file",
     36: "Fair Usage Limit reached", 37: "Endpoint disabled",
 }
+
+def download_error_message(exc: Exception) -> str:
+    """Give users a useful next step without exposing a URL or credentials."""
+    if isinstance(exc, httpx.TimeoutException):
+        return "The server took too long to respond. Check the link and try again."
+    if isinstance(exc, httpx.TooManyRedirects):
+        return "The link redirects too many times. Check the link or use a different one."
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status in (401, 403):
+            return f"The server denied access (HTTP {status}). Check whether the link requires authentication or has expired."
+        if status in (404, 410):
+            return f"The file was not found (HTTP {status}). Check the link or ask for a new one."
+        if status == 429:
+            return "The server is receiving too many requests (HTTP 429). Wait a little and retry."
+        if status >= 500:
+            return f"The server returned an error (HTTP {status}). Try again later or use a different link."
+        return f"The server rejected the download (HTTP {status}). Check the link and try again."
+    if isinstance(exc, httpx.RemoteProtocolError):
+        return "The server closed the connection without a response. Check the link and try again, or contact the host."
+    if isinstance(exc, httpx.ConnectError):
+        return "Could not connect to the server. Check the link and your network connection, then retry."
+    if isinstance(exc, httpx.RequestError):
+        return "The connection to the server failed. Check the link and your network connection, then retry."
+    if isinstance(exc, httpx.InvalidURL):
+        return "The download URL is invalid. Check the link and try again."
+    return str(exc) or "The download failed. Check the link and try again."
+
 
 def sanitize_filename(name: str) -> str:
     """Sanitizes the filename to prevent path traversal and other issues."""
@@ -228,6 +255,8 @@ class DownloadManager:
 
         if task.type == "direct":
             runtime.task_handle = asyncio.create_task(self._guarded_worker(task, self.process_direct_link))
+        elif task.type == "http":
+            runtime.task_handle = asyncio.create_task(self._guarded_worker(task, self.process_http_link))
         elif task.type == "magnet":
             runtime.task_handle = asyncio.create_task(self._guarded_worker(task, self.monitor_and_download_torrent))
 
@@ -371,6 +400,20 @@ class DownloadManager:
         if await rd_api.delete_torrent(task.rd_id):
             return None
         return "Could not remove the torrent from Real-Debrid."
+
+    async def process_http_link(self, task: DownloadTask):
+        """Download an ordinary HTTP URL without a debrid service."""
+        async with self.semaphore:
+            filename = unquote(os.path.basename(urlparse(task.original_link).path))
+            filename = sanitize_filename(filename) if filename else f"download_{task.id}"
+            if filename in ("", ".", ".."):
+                filename = f"download_{task.id}"
+            task.name = filename
+            task.total_files = 1
+            task.current_file_name = filename
+            save_task(task)
+            await self.broadcast_update(task)
+            await self.download_file(task, task.original_link, task.download_folder or config.DOWNLOAD_FOLDER, filename)
 
     async def process_direct_link(self, task: DownloadTask):
         """Handles the entire lifecycle of a direct link download."""
@@ -680,8 +723,9 @@ class DownloadManager:
                 pass
             timeout = httpx.Timeout(30.0, connect=30.0, read=60.0)
             async with AsyncExitStack() as response_stack:
+                client = await response_stack.enter_async_context(httpx.AsyncClient())
                 r = await response_stack.enter_async_context(
-                    rd_api.http_client.stream('GET', url, headers=headers, timeout=timeout, follow_redirects=True)
+                    client.stream('GET', url, headers=headers, timeout=timeout, follow_redirects=True)
                 )
                 if r.status_code == 416: # Range Not Satisfiable
                     # Maybe file is already finished or modified? Let's restart.
@@ -689,7 +733,7 @@ class DownloadManager:
                     downloaded_size = 0
                     mode = 'wb'
                     r = await response_stack.enter_async_context(
-                        rd_api.http_client.stream('GET', url, timeout=timeout, follow_redirects=True)
+                        client.stream('GET', url, timeout=timeout, follow_redirects=True)
                     )
                 
                 # If we asked for range but got 200, server doesn't support range
@@ -805,9 +849,12 @@ class DownloadManager:
             await self.broadcast_update(task)
             return False
         except Exception as e:
-            logging.exception(f"[{task_id}] Download failed")
+            if isinstance(e, (httpx.HTTPError, httpx.InvalidURL)):
+                logging.warning("[%s] Download failed: %s", task_id, type(e).__name__)
+            else:
+                logging.exception("[%s] Download failed", task_id)
             task.status = "failed" if task.total_files <= 1 else "unrestricting"
-            task.error_message = str(e)
+            task.error_message = download_error_message(e)
             save_task(task)
             await self.broadcast_update(task)
             return False

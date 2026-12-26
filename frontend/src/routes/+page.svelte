@@ -264,6 +264,12 @@
 					void openSelection(pendingSelection);
 			}
 			if (data.type === 'update') {
+				const previous = downloads[data.download.id];
+				const failed = ['failed', 'rd_error'].includes(data.download.status);
+				if (failed && (!previous || !['failed', 'rd_error'].includes(previous.status))) {
+					const name = data.download.name && data.download.name !== 'Initializing...' ? data.download.name : 'Download';
+					showError(`${name}: ${data.download.error_message || 'Download failed. Check the link and retry.'}`);
+				}
 				downloads[data.download.id] = data.download;
 				if (data.download.status !== 'selecting_files' && selectionDismissedId === data.download.id)
 					selectionDismissedId = null;
@@ -300,6 +306,7 @@
 			downloadFolder = '';
 		} catch (error) {
 			formMessage = error instanceof Error ? error.message : 'Failed to add download';
+			showError(formMessage);
 		} finally {
 			adding = false;
 		}
@@ -606,6 +613,7 @@
 		<CircleNotch class="size-5 animate-spin text-muted-foreground" aria-label="Loading" />
 	</main>
 {:else if setupRequired}
+	<button type="button" class="fixed right-4 top-4 z-50 text-sm underline" onclick={() => { setupRequired = false; }}>Use HTTP downloads without setup</button>
 	<SetupScreen
 		bind:setupKey
 		bind:setupFolder

@@ -109,7 +109,7 @@
 			</p>
 		{:else}
 			<p id="link-help" class="text-[13px] text-muted-foreground">
-				Sent to Real-Debrid first, then pulled to this machine
+				When configured, supported hoster links use Real-Debrid; other HTTP links download directly
 			</p>
 		{/if}
 	</div>

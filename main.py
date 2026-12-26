@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional, Dict, Tuple
+from typing import Annotated, List, Literal, Optional, Dict, Tuple
 from contextlib import asynccontextmanager
 
 # --data-dir / --config must apply before config.py resolves paths at import.
@@ -1204,8 +1204,7 @@ async def update_settings(settings: SettingsUpdate, auth=Depends(verify_api_key)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 @app.post("/api/download", status_code=202)
-async def add_new_download(link: str = Form(...), download_folder: Optional[str] = Form(default=None, max_length=1024), auth=Depends(verify_api_key)):
-    _require_rd_configured()
+async def add_new_download(link: str = Form(...), download_folder: Optional[str] = Form(default=None, max_length=1024), auth=Depends(verify_api_key), source: Annotated[Literal["auto", "rd", "http"], Form()] = "auto"):
     link = link.strip()
     if not link:
         raise HTTPException(status_code=400, detail="Link cannot be empty")
@@ -1220,6 +1219,13 @@ async def add_new_download(link: str = Form(...), download_folder: Optional[str]
 
     if download_type == "magnet":
         return await _enqueue_magnet(link, download_to_server=True, download_folder=download_folder)
+
+    if source == "auto":
+        source = "rd" if config.RD_API_KEY and await rd_api.matches_supported_host(link) else "http"
+    if source == "rd":
+        _require_rd_configured()
+    else:
+        download_type = "http"
 
     task = models.DownloadTask(
         id=task_id,
