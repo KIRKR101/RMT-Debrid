@@ -559,8 +559,8 @@
 									>
 										Downloads
 									</h4>
-									<div class="grid gap-5 sm:grid-cols-[minmax(0,4fr)_minmax(8rem,1fr)]">
-										<div class="grid gap-2">
+									<div class="grid items-start gap-x-3 gap-y-4 sm:grid-cols-3">
+										<div class="grid gap-2 sm:col-span-2">
 											<label for="download-folder" class="text-[13px] leading-none font-medium">
 												Download folder
 											</label>
@@ -588,11 +588,9 @@
 												bind:value={settings.max_concurrent_downloads}
 												disabled={saving}
 												required
-												class="h-8 w-24 tabular-nums"
+												class="h-8 tabular-nums"
 											/>
 										</div>
-									</div>
-									<div class="grid gap-3 sm:grid-cols-3">
 										<div class="grid gap-2">
 											<label for="auto-retry-max" class="text-[13px] leading-none font-medium">
 												Auto-retries
