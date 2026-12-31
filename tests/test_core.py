@@ -23,7 +23,11 @@ import torrentio  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 from downloader import DownloadManager, delete_local_artifacts, local_file_is_complete, sanitize_filename  # noqa: E402
 from models import DownloadTask, RuntimeState  # noqa: E402
-import main  # noqa: E402
+import main
+from routers import downloads as downloads_router
+from routers import rd_torrents as rd_torrents_router
+from routers import settings as settings_router
+from routers import v1 as v1_router  # noqa: E402
 
 
 class HttpDownloadTests(unittest.IsolatedAsyncioTestCase):
@@ -131,12 +135,13 @@ class DownloadApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_json_create_inspect_pause_resume_and_cancel(self):
         manager = DownloadManager()
         transport = httpx.ASGITransport(app=main.app)
-        with patch.object(main, "manager", manager), \
+        with patch.object(downloads_router, "manager", manager), \
+             patch.object(v1_router, "manager", manager), \
              patch.object(config, "APP_PASSWORD", ""), \
              patch.object(config, "RD_API_KEY", ""), \
              patch("downloader.save_task"), \
              patch.object(manager, "start_task", new_callable=AsyncMock), \
-             patch.object(database, "get_all_tasks", return_value=[]):
+             patch.object(database, "query_tasks", return_value=([], 0)):
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 created = await client.post("/api/v1/downloads", json={"link": "https://example.test/file", "download_folder": "/tmp/api-downloads"})
                 self.assertEqual(created.status_code, 202)
@@ -164,7 +169,7 @@ class DownloadApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_delete_preserves_local_files_by_default_and_surfaces_warnings(self):
         with patch.object(config, "APP_PASSWORD", ""), \
-             patch.object(main, "delete_download", new_callable=AsyncMock, return_value={"success": True, "warnings": ["Remote cleanup failed"]}) as delete:
+             patch.object(downloads_router, "delete_download", new_callable=AsyncMock, return_value={"success": True, "warnings": ["Remote cleanup failed"]}) as delete:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
                 response = await client.delete("/api/v1/downloads/abc")
                 self.assertEqual(response.json()["warnings"], ["Remote cleanup failed"])
@@ -174,7 +179,7 @@ class DownloadApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_torrent_selection_route_and_validation(self):
         with patch.object(config, "APP_PASSWORD", ""), \
-             patch.object(main, "select_download_files", new_callable=AsyncMock, return_value={"success": True}) as select:
+             patch.object(downloads_router, "select_download_files", new_callable=AsyncMock, return_value={"success": True}) as select:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
                 response = await client.post("/api/v1/downloads/abc/files", json={"file_ids": [1, 2]})
                 self.assertEqual(response.status_code, 200)
@@ -237,7 +242,7 @@ class CoreTests(unittest.TestCase):
         file = {"name": "episode.mkv", "local_path": path, "size": 100, "status": "completed"}
         self.assertFalse(local_file_is_complete(file, destination))
 
-    @patch("main.subprocess.run")
+    @patch("routers.settings.subprocess.run")
     def test_darwin_volume_reads_apfs_from_diskutil_plist(self, run):
         run.return_value.stdout = plistlib.dumps({
             "VolumeName": "Macintosh HD",
@@ -246,7 +251,7 @@ class CoreTests(unittest.TestCase):
         })
         self.assertEqual(main._darwin_volume("/"), ("Macintosh HD", "APFS", "SSD"))
 
-    @patch("main.subprocess.run")
+    @patch("routers.settings.subprocess.run")
     def test_darwin_volume_falls_back_to_text_output(self, run):
         run.side_effect = [
             subprocess.CalledProcessError(1, ["diskutil"]),
@@ -269,9 +274,9 @@ class CoreTests(unittest.TestCase):
                   "/dev/disk3 on /private/var/run/com.apple.security.cryptexd/mnt/MetalToolchain (apfs, local)\n"
                   "/dev/disk4 on /System/Developer (apfs, local)\n"
                   "/dev/disk2 on /Volumes/My Drive (apfs, local)\n")
-        with patch.object(main.sys, "platform", "darwin"), \
-             patch.object(main, "_command", side_effect=[df, mounts]), \
-             patch.object(main.shutil, "disk_usage", side_effect=[
+        with patch.object(settings_router.sys, "platform", "darwin"), \
+             patch.object(settings_router, "_command", side_effect=[df, mounts]), \
+             patch.object(settings_router.shutil, "disk_usage", side_effect=[
                  SimpleNamespace(total=100, used=20, free=80),
                  SimpleNamespace(total=200, used=40, free=160),
              ]):
@@ -285,8 +290,8 @@ class CoreTests(unittest.TestCase):
         mountinfo = ("1 0 0:1 / / rw - overlay overlay rw\n"
                      "2 1 0:2 / /run rw - tmpfs tmpfs rw\n"
                      "3 1 8:1 / /media/My\\040Drive rw - ext4 /dev/sdb rw\n")
-        with patch.object(main.sys, "platform", "linux"), \
-             patch.object(main, "_command", return_value=df), \
+        with patch.object(settings_router.sys, "platform", "linux"), \
+             patch.object(settings_router, "_command", return_value=df), \
              patch("builtins.open", mock_open(read_data=mountinfo)):
             self.assertEqual(main.volume_mountpoints(), ["/", "/media/My Drive"])
 
@@ -302,7 +307,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_discovery_forwards_chosen_folder(self):
         folder = os.path.join(TEST_ROOT, "chosen")
         request = main.DiscoveryDownload(info_hash="a" * 40, download_folder=folder)
-        with patch.object(main, "add_new_download", new=AsyncMock(return_value={})) as add:
+        with patch.object(downloads_router, "add_new_download", new=AsyncMock(return_value={})) as add:
             await main.download_discovered(request, auth=None)
         self.assertEqual(add.await_args.kwargs["download_folder"], folder)
 
@@ -688,7 +693,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             "links": ["link"] * 100,
         }
         with patch.object(rd_api, "get_torrent_info", new=AsyncMock(return_value=info)), \
-             patch.object(main, "_selected_torrent_files", wraps=main._selected_torrent_files) as selected:
+             patch.object(rd_torrents_router, "_selected_torrent_files", wraps=rd_torrents_router._selected_torrent_files) as selected:
             out = await main.get_rd_torrent("t1")
         self.assertEqual(len(out["files"]), 100)
         self.assertTrue(all(file["individually_downloadable"] for file in out["files"]))

@@ -1,4 +1,5 @@
 from typing import Optional, List, Dict, Any, Literal, Set
+from sqlalchemy import Index
 from sqlmodel import SQLModel, Field, JSON, Column
 import time
 import asyncio
@@ -10,11 +11,15 @@ DownloadStatus = Literal[
 ]
 
 class DownloadTask(SQLModel, table=True):
+    __table_args__ = (
+        Index("ix_downloadtask_status_added_time", "status", "added_time"),
+    )
+
     id: str = Field(primary_key=True)
     type: str  # "direct" (Real-Debrid), "http", or "magnet"
     original_link: str
     name: str = "Initializing..."
-    status: str = "pending"
+    status: str = Field(default="pending", index=True)
     progress: float = 0.0
     speed_mbps: float = 0.0
     size_mb: float = 0.0
@@ -23,7 +28,7 @@ class DownloadTask(SQLModel, table=True):
     current_file_name: Optional[str] = None
     rd_id: Optional[str] = None
     error_message: Optional[str] = None
-    added_time: float = Field(default_factory=time.time)
+    added_time: float = Field(default_factory=time.time, index=True)
     rd_total_size_bytes: Optional[int] = 0
     rd_speed_bps: Optional[int] = 0
     current_file_index: Optional[int] = None

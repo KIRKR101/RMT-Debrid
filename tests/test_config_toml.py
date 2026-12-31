@@ -192,9 +192,10 @@ class SetupEndpointTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_setup_test_webhook_delivers(self):
         import main
+        from routers import settings as settings_router
 
         with patch.object(config_module, "is_configured", return_value=False), \
-             patch.object(main, "_deliver_test_webhook", new=AsyncMock()) as deliver:
+             patch.object(settings_router, "_deliver_test_webhook", new=AsyncMock()) as deliver:
             out = await main.setup_test_webhook(main.TestWebhookRequest(url="https://example.test/hook"))
         self.assertEqual(out, {"success": True})
         deliver.assert_awaited_once_with("https://example.test/hook")
