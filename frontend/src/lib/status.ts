@@ -2,7 +2,7 @@ export type StatusKind = 'success' | 'info' | 'warning' | 'destructive' | 'muted
 
 const DOWNLOAD_SUCCESS = new Set(['completed', 'downloaded', 'added_to_rd']);
 const DOWNLOAD_ERROR = new Set(['failed', 'rd_error', 'error', 'magnet_error', 'virus', 'dead']);
-const DOWNLOAD_WARNING = new Set(['paused']);
+const DOWNLOAD_WARNING = new Set(['paused', 'retrying']);
 const DOWNLOAD_MUTED = new Set(['cancelled']);
 const INFO_STATUSES = new Set(['downloading', 'rd_downloading', 'processing_torrent']);
 

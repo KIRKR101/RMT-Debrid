@@ -30,6 +30,12 @@ rd_api_key = ""
 # Local downloads running at once (1-20).
 max_concurrent = 3
 
+# Automatic retries with exponential backoff for transient transport errors,
+# HTTP 429, and 5xx responses (set auto_retry_max = 0 to disable).
+auto_retry_max = 3
+auto_retry_backoff_seconds = 5
+auto_retry_max_backoff_seconds = 60
+
 # Optional household password for the web UI. Prefer APP_PASSWORD env in
 # shared environments; the setup wizard can set this instead.
 # app_password = ""

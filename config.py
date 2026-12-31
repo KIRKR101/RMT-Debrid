@@ -135,6 +135,9 @@ _CANONICAL_KEYS = {
     "download_folder": ("DOWNLOAD_FOLDER",),
     "folder_presets": ("FOLDER_PRESETS",),
     "max_concurrent": ("MAX_CONCURRENT", "MAX_CONCURRENT_DOWNLOADS"),
+    "auto_retry_max": ("AUTO_RETRY_MAX",),
+    "auto_retry_backoff_seconds": ("AUTO_RETRY_BACKOFF_SECONDS",),
+    "auto_retry_max_backoff_seconds": ("AUTO_RETRY_MAX_BACKOFF_SECONDS",),
     "webhook_url": ("WEBHOOK_URL",),
     "webhook_token": ("WEBHOOK_TOKEN",),
     "webhook_events": ("WEBHOOK_EVENTS",),
@@ -285,6 +288,12 @@ SERVER_HOST = os.getenv("SERVER_HOST", "127.0.0.1")
 SERVER_PORT = _safe_int(os.getenv("SERVER_PORT", 8000), 8000, "SERVER_PORT")
 RELOAD = os.getenv("RELOAD", "False").lower() == "true"
 MAX_CONCURRENT_DOWNLOADS = _safe_int(_setting("max_concurrent", "3"), 3, "MAX_CONCURRENT_DOWNLOADS")
+AUTO_RETRY_MAX = max(0, _safe_int(_setting("auto_retry_max", 3), 3, "AUTO_RETRY_MAX"))
+AUTO_RETRY_BACKOFF_SECONDS = max(0.0, _safe_float(_setting("auto_retry_backoff_seconds", 5), 5.0, "AUTO_RETRY_BACKOFF_SECONDS"))
+AUTO_RETRY_MAX_BACKOFF_SECONDS = max(
+    AUTO_RETRY_BACKOFF_SECONDS,
+    _safe_float(_setting("auto_retry_max_backoff_seconds", 60), 60.0, "AUTO_RETRY_MAX_BACKOFF_SECONDS"),
+)
 WEBHOOK_URL = _setting("webhook_url", "")
 WEBHOOK_TOKEN = _setting("webhook_token", "")
 WEBHOOK_EVENTS = _webhook_events(_setting("webhook_events", "download.completed"))
@@ -349,6 +358,9 @@ def public_settings():
         "download_folder": DOWNLOAD_FOLDER,
         "folder_presets": [dict(preset) for preset in FOLDER_PRESETS],
         "max_concurrent_downloads": MAX_CONCURRENT_DOWNLOADS,
+        "auto_retry_max": AUTO_RETRY_MAX,
+        "auto_retry_backoff_seconds": AUTO_RETRY_BACKOFF_SECONDS,
+        "auto_retry_max_backoff_seconds": AUTO_RETRY_MAX_BACKOFF_SECONDS,
         "webhook_url": WEBHOOK_URL,
         "webhook_token_set": bool(WEBHOOK_TOKEN),
         "webhook_events": WEBHOOK_EVENTS,
@@ -393,7 +405,9 @@ def _validate_http_url(value: str, label: str) -> str:
 
 
 def update_settings(*, rd_api_key=None, download_folder=None, folder_presets=None,
-                    max_concurrent_downloads=None, webhook_url=None, webhook_token=None,
+                    max_concurrent_downloads=None, auto_retry_max=None,
+                    auto_retry_backoff_seconds=None, auto_retry_max_backoff_seconds=None,
+                    webhook_url=None, webhook_token=None,
                     webhook_events=None, app_password=None, prowlarr_url=None,
                     prowlarr_api_key=None, prowlarr_result_limit=None,
                     torrentio_url=None, torrentio_filter=None):
@@ -404,6 +418,7 @@ def update_settings(*, rd_api_key=None, download_folder=None, folder_presets=Non
     runtime but are never copied into the file.
     """
     global RD_API_KEY, DOWNLOAD_FOLDER, FOLDER_PRESETS, MAX_CONCURRENT_DOWNLOADS, WEBHOOK_URL, WEBHOOK_TOKEN, WEBHOOK_EVENTS
+    global AUTO_RETRY_MAX, AUTO_RETRY_BACKOFF_SECONDS, AUTO_RETRY_MAX_BACKOFF_SECONDS
     global APP_PASSWORD, PROWLARR_URL, PROWLARR_API_KEY, PROWLARR_RESULT_LIMIT, TORRENTIO_URL, TORRENTIO_FILTER
     file_token = _saved.get("rd_api_key", "")
     if rd_api_key is not None and rd_api_key.strip():
@@ -422,6 +437,29 @@ def update_settings(*, rd_api_key=None, download_folder=None, folder_presets=Non
         concurrency = int(max_concurrent_downloads)
     if not 1 <= concurrency <= 20:
         raise ValueError("Concurrent downloads must be between 1 and 20")
+    if auto_retry_max is None:
+        saved_retry_max = _saved.get("auto_retry_max")
+        file_auto_retry_max = 3 if saved_retry_max in (None, "") else int(saved_retry_max)
+    else:
+        file_auto_retry_max = int(auto_retry_max)
+    if not 0 <= file_auto_retry_max <= 10:
+        raise ValueError("Auto-retry attempts must be between 0 and 10")
+    if auto_retry_backoff_seconds is None:
+        saved_backoff = _saved.get("auto_retry_backoff_seconds")
+        file_auto_retry_backoff = 5.0 if saved_backoff in (None, "") else float(saved_backoff)
+    else:
+        file_auto_retry_backoff = float(auto_retry_backoff_seconds)
+    if not 1 <= file_auto_retry_backoff <= 300:
+        raise ValueError("Auto-retry base backoff must be between 1 and 300 seconds")
+    if auto_retry_max_backoff_seconds is None:
+        saved_max_backoff = _saved.get("auto_retry_max_backoff_seconds")
+        file_auto_retry_max_backoff = 60.0 if saved_max_backoff in (None, "") else float(saved_max_backoff)
+    else:
+        file_auto_retry_max_backoff = float(auto_retry_max_backoff_seconds)
+    if not 1 <= file_auto_retry_max_backoff <= 3600:
+        raise ValueError("Auto-retry max backoff must be between 1 and 3600 seconds")
+    if file_auto_retry_max_backoff < file_auto_retry_backoff:
+        raise ValueError("Auto-retry max backoff must be at least the base backoff")
     file_webhook_url = _saved.get("webhook_url", "")
     if webhook_url is not None:
         file_webhook_url = webhook_url.strip()
@@ -470,6 +508,9 @@ def update_settings(*, rd_api_key=None, download_folder=None, folder_presets=Non
     Path(eff_folder).expanduser().mkdir(parents=True, exist_ok=True)
     values = {"rd_api_key": file_token, "download_folder": file_folder,
               "folder_presets": list(file_folder_presets), "max_concurrent": concurrency,
+              "auto_retry_max": file_auto_retry_max,
+              "auto_retry_backoff_seconds": file_auto_retry_backoff,
+              "auto_retry_max_backoff_seconds": file_auto_retry_max_backoff,
               "webhook_url": file_webhook_url, "webhook_token": file_webhook_token,
               "webhook_events": list(file_webhook_events),
               "app_password": new_password, "prowlarr_url": file_prowlarr_url,
@@ -482,6 +523,14 @@ def update_settings(*, rd_api_key=None, download_folder=None, folder_presets=Non
     DOWNLOAD_FOLDER = str(Path((_setting("download_folder") or str(DATA_DIR / "downloads"))).expanduser())
     FOLDER_PRESETS = _folder_presets(_setting("folder_presets", []))
     MAX_CONCURRENT_DOWNLOADS = int(_setting("max_concurrent", 3) or 3)
+    AUTO_RETRY_MAX = max(0, _safe_int(_setting("auto_retry_max", 3), 3, "AUTO_RETRY_MAX"))
+    AUTO_RETRY_BACKOFF_SECONDS = max(
+        0.0, _safe_float(_setting("auto_retry_backoff_seconds", 5), 5.0, "AUTO_RETRY_BACKOFF_SECONDS")
+    )
+    AUTO_RETRY_MAX_BACKOFF_SECONDS = max(
+        AUTO_RETRY_BACKOFF_SECONDS,
+        _safe_float(_setting("auto_retry_max_backoff_seconds", 60), 60.0, "AUTO_RETRY_MAX_BACKOFF_SECONDS"),
+    )
     WEBHOOK_URL, WEBHOOK_TOKEN = _setting("webhook_url", ""), _setting("webhook_token", "")
     WEBHOOK_EVENTS = _webhook_events(_setting("webhook_events", "download.completed"))
     APP_PASSWORD = _setting("app_password") or API_KEY

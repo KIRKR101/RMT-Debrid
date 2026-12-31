@@ -442,7 +442,7 @@
 											<Tooltip.Content>Choose files</Tooltip.Content>
 										</Tooltip.Root>
 									{/if}
-									{#if download.status === 'downloading'}
+									{#if download.status === 'downloading' || download.status === 'retrying'}
 										<Tooltip.Root>
 											<Tooltip.Trigger>
 												{#snippet child({ props })}
@@ -613,7 +613,12 @@
 							{/if}
 
 							{#if download.error_message && download.status !== 'cancelled'}
-								<Alert.Root variant="destructive" class="mt-2.5 border-destructive/30">
+								<Alert.Root
+									variant={download.status === 'retrying' ? 'default' : 'destructive'}
+									class={download.status === 'retrying'
+										? 'mt-2.5 border-border bg-muted/40'
+										: 'mt-2.5 border-destructive/30'}
+								>
 									<Alert.Description class="flex items-start gap-1.5 text-xs leading-relaxed"
 										>{errorLabel(download)}</Alert.Description
 									>

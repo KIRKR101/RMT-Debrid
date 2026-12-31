@@ -25,6 +25,9 @@
 		download_folder: string;
 		folder_presets: FolderPreset[];
 		max_concurrent_downloads: number;
+		auto_retry_max: number;
+		auto_retry_backoff_seconds: number;
+		auto_retry_max_backoff_seconds: number;
 		rd_api_key_set: boolean;
 		rd_api_key_hint: string;
 		auth_configured: boolean;
@@ -59,6 +62,9 @@
 		download_folder: '',
 		folder_presets: [],
 		max_concurrent_downloads: 1,
+		auto_retry_max: 3,
+		auto_retry_backoff_seconds: 5,
+		auto_retry_max_backoff_seconds: 60,
 		rd_api_key_set: false,
 		rd_api_key_hint: '',
 		auth_configured: false,
@@ -155,6 +161,9 @@
 				path: preset.path
 			})),
 			max_concurrent_downloads: Number(value.max_concurrent_downloads),
+			auto_retry_max: Number(value.auto_retry_max),
+			auto_retry_backoff_seconds: Number(value.auto_retry_backoff_seconds),
+			auto_retry_max_backoff_seconds: Number(value.auto_retry_max_backoff_seconds),
 			webhook_url: value.webhook_url,
 			webhook_events: [...value.webhook_events].sort(),
 			prowlarr_url: value.prowlarr_url,
@@ -290,6 +299,9 @@
 					download_folder: settings.download_folder,
 					folder_presets: normalizedPresets,
 					max_concurrent_downloads: Number(settings.max_concurrent_downloads),
+					auto_retry_max: Number(settings.auto_retry_max),
+					auto_retry_backoff_seconds: Number(settings.auto_retry_backoff_seconds),
+					auto_retry_max_backoff_seconds: Number(settings.auto_retry_max_backoff_seconds),
 					webhook_url: settings.webhook_url,
 					webhook_token: webhookToken || null,
 					webhook_events: settings.webhook_events,
@@ -577,6 +589,57 @@
 												disabled={saving}
 												required
 												class="h-8 w-24 tabular-nums"
+											/>
+										</div>
+									</div>
+									<div class="grid gap-3 sm:grid-cols-3">
+										<div class="grid gap-2">
+											<label for="auto-retry-max" class="text-[13px] leading-none font-medium">
+												Auto-retries
+											</label>
+											<Input
+												id="auto-retry-max"
+												type="number"
+												min="0"
+												max="10"
+												inputmode="numeric"
+												bind:value={settings.auto_retry_max}
+												disabled={saving}
+												required
+												class="h-8 tabular-nums"
+											/>
+											<p class="text-xs leading-4 text-muted-foreground">0 disables retries</p>
+										</div>
+										<div class="grid gap-2">
+											<label for="auto-retry-backoff" class="text-[13px] leading-none font-medium">
+												Initial backoff (s)
+											</label>
+											<Input
+												id="auto-retry-backoff"
+												type="number"
+												min="1"
+												max="300"
+												inputmode="numeric"
+												bind:value={settings.auto_retry_backoff_seconds}
+												disabled={saving}
+												required
+												class="h-8 tabular-nums"
+											/>
+										</div>
+										<div class="grid gap-2">
+											<label for="auto-retry-max-backoff" class="text-[13px] leading-none font-medium">
+												Max backoff (s)
+											</label>
+											<Input
+												id="auto-retry-max-backoff"
+												type="number"
+												min="1"
+												max="3600"
+												inputmode="numeric"
+												bind:value={settings.auto_retry_max_backoff_seconds}
+												disabled={saving}
+												required
+												class="h-8 tabular-nums"
 											/>
 										</div>
 									</div>

@@ -5,6 +5,8 @@ import asyncio
 import logging
 import shutil
 from contextlib import AsyncExitStack, suppress
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import httpx
 import aiofiles
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
@@ -58,6 +60,49 @@ def download_error_message(exc: Exception) -> str:
     if isinstance(exc, httpx.InvalidURL):
         return "The download URL is invalid. Check the link and try again."
     return str(exc) or "The download failed. Check the link and try again."
+
+
+def is_retryable_download_error(exc: Exception) -> bool:
+    """Return True for transient transport errors, HTTP 429, and 5xx responses."""
+    if isinstance(exc, httpx.UnsupportedProtocol):
+        return False
+    if isinstance(exc, httpx.TransportError):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return status == 429 or 500 <= status < 600
+    return False
+
+
+def _parse_retry_after(response: httpx.Response) -> Optional[float]:
+    """Parse an HTTP Retry-After header (delta-seconds or HTTP-date) into seconds."""
+    raw = response.headers.get("Retry-After")
+    if not raw:
+        return None
+    raw = raw.strip()
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max(0.0, (dt - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def compute_retry_delay(attempt: int, exc: Exception) -> float:
+    """Compute exponential backoff delay in seconds, honoring Retry-After up to the cap."""
+    base = max(0.0, float(getattr(config, "AUTO_RETRY_BACKOFF_SECONDS", 5.0) or 0.0))
+    cap = max(base, float(getattr(config, "AUTO_RETRY_MAX_BACKOFF_SECONDS", 60.0) or 0.0))
+    delay = min(cap, base * (2 ** max(0, attempt - 1)))
+    if isinstance(exc, httpx.HTTPStatusError):
+        retry_after = _parse_retry_after(exc.response)
+        if retry_after is not None:
+            delay = min(cap, max(delay, retry_after))
+    return delay
 
 
 def sanitize_filename(name: str) -> str:
@@ -693,7 +738,7 @@ class DownloadManager:
             await self.broadcast_update(task)
 
     async def download_file(self, task: DownloadTask, url: str, destination_folder: str, filename: Optional[str] = None) -> bool:
-        """Downloads a file asynchronously with Range support (resuming)."""
+        """Downloads a file asynchronously with Range support (resuming) and automatic retries."""
         task_id = task.id
         runtime = self.runtime_states.get(task_id)
         if not runtime: return False
@@ -705,16 +750,6 @@ class DownloadManager:
         filename = sanitize_filename(filename)
         final_filepath = os.path.join(destination_folder, filename)
         temp_filepath = final_filepath + ".part"
-
-        headers = {}
-        downloaded_size = 0
-        mode = 'wb'
-
-        if os.path.exists(temp_filepath):
-            downloaded_size = os.path.getsize(temp_filepath)
-            headers['Range'] = f'bytes={downloaded_size}-'
-            mode = 'ab'
-            logging.info(f"[{task_id}] Resuming download from {downloaded_size} bytes.")
 
         try:
             task.output_path = final_filepath if task.total_files <= 1 else destination_folder
@@ -734,124 +769,203 @@ class DownloadManager:
             except OSError:
                 pass
             timeout = httpx.Timeout(30.0, connect=30.0, read=60.0)
-            async with AsyncExitStack() as response_stack:
-                client = await response_stack.enter_async_context(httpx.AsyncClient())
-                r = await response_stack.enter_async_context(
-                    client.stream('GET', url, headers=headers, timeout=timeout, follow_redirects=True)
-                )
-                if r.status_code == 416: # Range Not Satisfiable
-                    # Maybe file is already finished or modified? Let's restart.
-                    logging.warning(f"[{task_id}] Range not satisfiable, restarting download.")
+            attempt = 0
+            async with httpx.AsyncClient() as client:
+                while True:
+                    headers = {}
                     downloaded_size = 0
                     mode = 'wb'
-                    r = await response_stack.enter_async_context(
-                        client.stream('GET', url, timeout=timeout, follow_redirects=True)
-                    )
-                
-                # If we asked for range but got 200, server doesn't support range
-                if r.status_code == 200 and mode == 'ab':
-                    logging.warning(f"[{task_id}] Server returned 200 instead of 206, restarting download.")
-                    downloaded_size = 0
-                    mode = 'wb'
-                
-                r.raise_for_status()
-                
-                total_size = int(r.headers.get('content-length', 0)) + downloaded_size
-                if task.total_files <= 1:
-                    task.name = filename
-                task.current_file_name = filename
-                task.size_mb = round(total_size / (1024 * 1024), 2)
-                task.current_file_size_mb = task.size_mb
-                if task.total_files <= 1:
-                    task.total_size_mb = task.size_mb
-                if total_size > 0:
-                    file_progress = downloaded_size / total_size * 100
-                    task.progress = ((task.completed_files + file_progress / 100) / task.total_files) * 100 if task.total_files > 1 else file_progress
-                task.status = "downloading"
-                if task.total_files > 1 and task.current_file_index is not None:
-                    files = list(task.files_json or [])
-                    if task.current_file_index < len(files):
-                        files[task.current_file_index] = {**files[task.current_file_index], "status": "downloading", "progress": 0, "size": total_size}
-                        task.files_json = files
-                if runtime.resume_requested:
-                    runtime.resume_requested = False
-                    runtime.local_download_started = True
-                    await self.notify_webhook("download.resumed", task)
-                elif not runtime.local_download_started:
-                    runtime.local_download_started = True
-                    await self.notify_webhook("download.started", task)
-                await self.broadcast_update(task)
 
-                runtime.last_update_time = time.time()
-                runtime.last_downloaded_size = downloaded_size
-                
-                async with aiofiles.open(temp_filepath, mode) as f:
-                    async for chunk in r.aiter_bytes(chunk_size=CHUNK_SIZE):
-                        # Pause Check
-                        if not runtime.resume_event.is_set():
-                            task.status = "paused"
-                            task.speed_mbps = 0
-                            await self.broadcast_update(task, force=True)
-                            await runtime.resume_event.wait()
+                    if os.path.exists(temp_filepath):
+                        downloaded_size = os.path.getsize(temp_filepath)
+                        if downloaded_size > 0:
+                            headers['Range'] = f'bytes={downloaded_size}-'
+                            mode = 'ab'
+                            logging.info(f"[{task_id}] Resuming download from {downloaded_size} bytes.")
+
+                    try:
+                        async with AsyncExitStack() as response_stack:
+                            r = await response_stack.enter_async_context(
+                                client.stream('GET', url, headers=headers, timeout=timeout, follow_redirects=True)
+                            )
+                            if r.status_code == 416: # Range Not Satisfiable
+                                # Maybe file is already finished or modified? Let's restart.
+                                logging.warning(f"[{task_id}] Range not satisfiable, restarting download.")
+                                downloaded_size = 0
+                                mode = 'wb'
+                                r = await response_stack.enter_async_context(
+                                    client.stream('GET', url, timeout=timeout, follow_redirects=True)
+                                )
+                            
+                            # If we asked for range but got 200, server doesn't support range
+                            if r.status_code == 200 and mode == 'ab':
+                                logging.warning(f"[{task_id}] Server returned 200 instead of 206, restarting download.")
+                                downloaded_size = 0
+                                mode = 'wb'
+                            
+                            r.raise_for_status()
+                            
+                            total_size = int(r.headers.get('content-length', 0)) + downloaded_size
+                            if task.total_files <= 1:
+                                task.name = filename
+                            task.current_file_name = filename
+                            task.size_mb = round(total_size / (1024 * 1024), 2)
+                            task.current_file_size_mb = task.size_mb
+                            if task.total_files <= 1:
+                                task.total_size_mb = task.size_mb
+                            if total_size > 0:
+                                file_progress = downloaded_size / total_size * 100
+                                task.progress = ((task.completed_files + file_progress / 100) / task.total_files) * 100 if task.total_files > 1 else file_progress
                             task.status = "downloading"
-                            runtime.last_update_time = time.time()
-                            if runtime.resume_requested:
-                                runtime.resume_requested = False
-                                await self.notify_webhook("download.resumed", task)
-                            await self.broadcast_update(task, force=True)
-
-                        # Cancel Check
-                        if runtime.cancel_event.is_set():
-                             raise asyncio.CancelledError()
-
-                        await f.write(chunk)
-                        downloaded_size += len(chunk)
-
-                        # Global bandwidth cap (MAX_MBPS, 0 = unlimited).
-                        await self.throttle_bandwidth(len(chunk))
-
-                        # Speed calculation (rolling window since last update)
-                        now = time.time()
-                        if now - runtime.last_update_time >= 1.0:
-                            bytes_since_last = downloaded_size - runtime.last_downloaded_size
-                            task.speed_mbps = (bytes_since_last / (now - runtime.last_update_time)) / (1024 * 1024)
-                            file_progress = (downloaded_size / total_size * 100) if total_size > 0 else 0
-                            if task.total_files > 1:
-                                task.progress = ((task.completed_files + file_progress / 100) / task.total_files) * 100
-                            else:
-                                task.progress = file_progress
+                            task.error_message = None
                             if task.total_files > 1 and task.current_file_index is not None:
                                 files = list(task.files_json or [])
                                 if task.current_file_index < len(files):
-                                    files[task.current_file_index] = {**files[task.current_file_index], "progress": file_progress, "speed_mbps": task.speed_mbps}
+                                    file_progress = (downloaded_size / total_size * 100) if total_size > 0 else 0
+                                    files[task.current_file_index] = {
+                                        **files[task.current_file_index],
+                                        "status": "downloading",
+                                        "progress": file_progress,
+                                        "size": total_size,
+                                    }
                                     task.files_json = files
-                            self.save_task_coalesced(task)
-
-                            runtime.last_update_time = now
-                            runtime.last_downloaded_size = downloaded_size
+                            if runtime.resume_requested:
+                                runtime.resume_requested = False
+                                runtime.local_download_started = True
+                                await self.notify_webhook("download.resumed", task)
+                            elif not runtime.local_download_started:
+                                runtime.local_download_started = True
+                                await self.notify_webhook("download.started", task)
                             await self.broadcast_update(task)
 
-                # Completed
-                task.progress = 100
-                if task.total_files <= 1:
-                    task.completed_files = 1
-                if task.total_files > 1 and task.current_file_index is not None:
-                    files = list(task.files_json or [])
-                    if task.current_file_index < len(files):
-                        files[task.current_file_index] = {**files[task.current_file_index], "status": "completed", "progress": 100, "speed_mbps": 0}
-                        task.files_json = files
-                if task.total_files <= 1:
-                    task.speed_mbps = 0
-                os.rename(temp_filepath, final_filepath)
-                if task.total_files <= 1:
-                    task.status = "completed"
-                else:
-                    # A single completed file must not make the whole
-                    # multipart task appear complete between iterations.
-                    task.status = "unrestricting"
-                save_task(task)
-                await self.broadcast_update(task)
-                return True
+                            runtime.last_update_time = time.time()
+                            runtime.last_downloaded_size = downloaded_size
+                            
+                            async with aiofiles.open(temp_filepath, mode) as f:
+                                async for chunk in r.aiter_bytes(chunk_size=CHUNK_SIZE):
+                                    # Pause Check
+                                    if not runtime.resume_event.is_set():
+                                        task.status = "paused"
+                                        task.speed_mbps = 0
+                                        await self.broadcast_update(task, force=True)
+                                        await runtime.resume_event.wait()
+                                        task.status = "downloading"
+                                        runtime.last_update_time = time.time()
+                                        if runtime.resume_requested:
+                                            runtime.resume_requested = False
+                                            await self.notify_webhook("download.resumed", task)
+                                        await self.broadcast_update(task, force=True)
+
+                                    # Cancel Check
+                                    if runtime.cancel_event.is_set():
+                                         raise asyncio.CancelledError()
+
+                                    await f.write(chunk)
+                                    downloaded_size += len(chunk)
+
+                                    # Global bandwidth cap (MAX_MBPS, 0 = unlimited).
+                                    await self.throttle_bandwidth(len(chunk))
+
+                                    # Speed calculation (rolling window since last update)
+                                    now = time.time()
+                                    if now - runtime.last_update_time >= 1.0:
+                                        bytes_since_last = downloaded_size - runtime.last_downloaded_size
+                                        task.speed_mbps = (bytes_since_last / (now - runtime.last_update_time)) / (1024 * 1024)
+                                        file_progress = (downloaded_size / total_size * 100) if total_size > 0 else 0
+                                        if task.total_files > 1:
+                                            task.progress = ((task.completed_files + file_progress / 100) / task.total_files) * 100
+                                        else:
+                                            task.progress = file_progress
+                                        if task.total_files > 1 and task.current_file_index is not None:
+                                            files = list(task.files_json or [])
+                                            if task.current_file_index < len(files):
+                                                files[task.current_file_index] = {**files[task.current_file_index], "progress": file_progress, "speed_mbps": task.speed_mbps}
+                                                task.files_json = files
+                                        self.save_task_coalesced(task)
+
+                                        runtime.last_update_time = now
+                                        runtime.last_downloaded_size = downloaded_size
+                                        await self.broadcast_update(task)
+
+                        # Completed
+                        task.progress = 100
+                        task.error_message = None
+                        if task.total_files <= 1:
+                            task.completed_files = 1
+                        if task.total_files > 1 and task.current_file_index is not None:
+                            files = list(task.files_json or [])
+                            if task.current_file_index < len(files):
+                                files[task.current_file_index] = {**files[task.current_file_index], "status": "completed", "progress": 100, "speed_mbps": 0}
+                                task.files_json = files
+                        if task.total_files <= 1:
+                            task.speed_mbps = 0
+                        os.rename(temp_filepath, final_filepath)
+                        if task.total_files <= 1:
+                            task.status = "completed"
+                        else:
+                            # A single completed file must not make the whole
+                            # multipart task appear complete between iterations.
+                            task.status = "unrestricting"
+                        save_task(task)
+                        await self.broadcast_update(task, force=True)
+                        return True
+
+                    except Exception as e:
+                        if isinstance(e, asyncio.CancelledError):
+                            raise
+                        max_retries = max(0, int(getattr(config, "AUTO_RETRY_MAX", 3)))
+                        if (
+                            not runtime.shutdown_requested
+                            and not runtime.cancel_event.is_set()
+                            and is_retryable_download_error(e)
+                            and attempt < max_retries
+                        ):
+                            attempt += 1
+                            delay = compute_retry_delay(attempt, e)
+                            task.retry_count += 1
+                            task.last_retry_time = time.time()
+                            task.status = "retrying"
+                            task.speed_mbps = 0
+                            delay_label = f"{int(round(delay))}s" if delay >= 1 else f"{delay:.1f}s"
+                            task.error_message = (
+                                f"{download_error_message(e)} Retrying ({attempt}/{max_retries}) in {delay_label}..."
+                            )
+                            if task.total_files > 1 and task.current_file_index is not None:
+                                files = list(task.files_json or [])
+                                if task.current_file_index < len(files):
+                                    files[task.current_file_index] = {
+                                        **files[task.current_file_index],
+                                        "status": "retrying",
+                                        "speed_mbps": 0,
+                                    }
+                                    task.files_json = files
+                            logging.warning(
+                                "[%s] Transient download error (%s); retrying (%d/%d) in %.1fs",
+                                task_id, type(e).__name__, attempt, max_retries, delay,
+                            )
+                            save_task(task)
+                            await self.broadcast_update(task, force=True)
+                            if delay > 0:
+                                try:
+                                    await asyncio.wait_for(runtime.cancel_event.wait(), timeout=delay)
+                                except asyncio.TimeoutError:
+                                    pass
+                            if runtime.shutdown_requested:
+                                return False
+                            if runtime.cancel_event.is_set():
+                                raise asyncio.CancelledError()
+                            if not runtime.resume_event.is_set():
+                                task.status = "paused"
+                                task.speed_mbps = 0
+                                save_task(task)
+                                await self.broadcast_update(task, force=True)
+                                await runtime.resume_event.wait()
+                                if runtime.shutdown_requested:
+                                    return False
+                                if runtime.cancel_event.is_set():
+                                    raise asyncio.CancelledError()
+                            continue
+                        raise
 
         except asyncio.CancelledError:
             if runtime.shutdown_requested:
@@ -866,9 +980,10 @@ class DownloadManager:
             else:
                 logging.exception("[%s] Download failed", task_id)
             task.status = "failed" if task.total_files <= 1 else "unrestricting"
+            task.speed_mbps = 0
             task.error_message = download_error_message(e)
             save_task(task)
-            await self.broadcast_update(task)
+            await self.broadcast_update(task, force=True)
             return False
 
 # Global instance

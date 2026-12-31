@@ -40,6 +40,9 @@ class SettingsUpdate(BaseModel):
     download_folder: Optional[str] = Field(default=None, max_length=1024)
     folder_presets: Optional[List[FolderPreset]] = Field(default=None, max_length=config.MAX_FOLDER_PRESETS)
     max_concurrent_downloads: Optional[int] = Field(default=None, ge=1, le=20)
+    auto_retry_max: Optional[int] = Field(default=None, ge=0, le=10)
+    auto_retry_backoff_seconds: Optional[float] = Field(default=None, ge=1, le=300)
+    auto_retry_max_backoff_seconds: Optional[float] = Field(default=None, ge=1, le=3600)
     webhook_url: Optional[str] = Field(default=None, max_length=2048)
     webhook_token: Optional[str] = Field(default=None, max_length=512)
     webhook_events: Optional[List[str]] = Field(default=None, max_length=len(config.WEBHOOK_EVENT_NAMES))
@@ -599,6 +602,9 @@ async def update_settings(settings: SettingsUpdate, auth=Depends(verify_api_key)
                 else None
             ),
             max_concurrent_downloads=settings.max_concurrent_downloads,
+            auto_retry_max=settings.auto_retry_max,
+            auto_retry_backoff_seconds=settings.auto_retry_backoff_seconds,
+            auto_retry_max_backoff_seconds=settings.auto_retry_max_backoff_seconds,
             webhook_url=settings.webhook_url,
             webhook_token=settings.webhook_token,
             webhook_events=settings.webhook_events,

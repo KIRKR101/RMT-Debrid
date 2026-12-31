@@ -219,7 +219,7 @@ async def bulk_action(payload: BulkAction, auth=Depends(verify_api_key)):
         tasks = [t for t in tasks if t.id in wanted]
     elif payload.action in ("pause", "cancel"):
         active = {
-            "pending", "starting", "unrestricting", "downloading", "processing_torrent",
+            "pending", "starting", "unrestricting", "downloading", "retrying", "processing_torrent",
             "waiting_rd", "rd_downloading", "selecting_files", "paused",
         }
         tasks = [t for t in tasks if t.status in active and (payload.action != "pause" or t.status != "paused")]

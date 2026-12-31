@@ -112,12 +112,12 @@ async def control_api_download(
     """Pause a local transfer, resume or retry a download, or cancel it."""
     task = _api_runtime_task(download_id)
     allowed = {
-        "pause": {"downloading"},
+        "pause": {"downloading", "retrying"},
         "resume": {"paused"},
         "start": {"paused", "failed", "rd_error", "cancelled"},
         "retry": {"failed", "rd_error", "cancelled"},
         "cancel": {
-            "pending", "starting", "unrestricting", "downloading", "paused",
+            "pending", "starting", "unrestricting", "downloading", "retrying", "paused",
             "processing_torrent", "waiting_rd", "rd_downloading", "selecting_files",
         },
     }

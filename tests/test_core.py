@@ -87,7 +87,9 @@ class HttpDownloadTests(unittest.IsolatedAsyncioTestCase):
             manager.runtime_states[task.id] = RuntimeState()
             manager.update_callback = AsyncMock()
             client = httpx.AsyncClient(transport=httpx.MockTransport(disconnect))
-            with patch("downloader.httpx.AsyncClient", return_value=client), patch("downloader.save_task"):
+            with patch("downloader.httpx.AsyncClient", return_value=client), \
+                 patch("downloader.save_task"), \
+                 patch.object(config, "AUTO_RETRY_MAX", 0):
                 await manager.process_http_link(task)
             self.assertEqual(task.status, "failed")
             self.assertIn("Check the link", task.error_message)

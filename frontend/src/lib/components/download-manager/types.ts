@@ -21,6 +21,8 @@ export type Download = {
 	output_path?: string | null;
 	seeders?: number | null;
 	rd_status?: string | null;
+	retry_count?: number;
+	last_retry_time?: number | null;
 	files?: FileEntry[];
 };
 

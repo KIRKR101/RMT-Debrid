@@ -5,7 +5,7 @@ import time
 import asyncio
 
 DownloadStatus = Literal[
-    "pending", "starting", "unrestricting", "downloading", "paused",
+    "pending", "starting", "unrestricting", "downloading", "retrying", "paused",
     "processing_torrent", "waiting_rd", "completed", "added_to_rd", "failed",
     "cancelled", "rd_error", "selecting_files"
 ]

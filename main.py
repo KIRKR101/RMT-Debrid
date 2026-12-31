@@ -171,7 +171,7 @@ async def lifespan(app: FastAPI):
             database.save_task(task)
 
         if task.status in [
-            "pending", "downloading", "unrestricting", "processing_torrent",
+            "pending", "downloading", "retrying", "unrestricting", "processing_torrent",
             "rd_downloading", "waiting_rd", "starting", "selecting_files",
         ]:
             logging.info(f"Resuming task {task.id} ({task.name})")
