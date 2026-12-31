@@ -54,9 +54,9 @@
 		placeholder="Use default download folder"
 		autocomplete="off"
 		spellcheck="false"
-		class="h-8 min-w-0 font-mono text-[13px]"
+		class="h-9 min-w-0 font-mono text-[13px]"
 	/>
-	<Button type="button" variant="outline" class="h-8 shrink-0" onclick={openBrowser}>
+	<Button type="button" variant="outline" class="h-9 shrink-0" onclick={openBrowser}>
 		<FolderOpen class="size-4" /> Browse
 	</Button>
 </div>
@@ -78,10 +78,10 @@
 				title="Parent folder"><ArrowUp class="size-4" /></Button
 			>
 			<div
-				class="min-w-0 flex-1 truncate rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-xs"
+				class="flex h-8 min-w-0 flex-1 items-center overflow-hidden rounded-md border border-border bg-muted/40 px-3 font-mono text-xs"
 				title={currentPath}
 			>
-				{currentPath || 'Loading folder…'}
+				<span class="truncate">{currentPath || 'Loading folder…'}</span>
 			</div>
 		</div>
 		{#if roots.length > 1}

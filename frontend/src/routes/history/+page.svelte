@@ -262,7 +262,7 @@
 								<label for="history-to" class="text-xs font-medium text-muted-foreground">Through</label>
 								<Input id="history-to" type="date" bind:value={toDate} aria-invalid={invalidDateRange} class="h-9 w-40 max-w-full" />
 							</div>
-							<Button variant="outline" size="sm" disabled={deleting || invalidDateRange || (!fromDate && !toDate)} onclick={() => clearHistory(true)}>
+							<Button variant="outline" size="sm" class="h-9" disabled={deleting || invalidDateRange || (!fromDate && !toDate)} onclick={() => clearHistory(true)}>
 								Clear period
 							</Button>
 						</div>
