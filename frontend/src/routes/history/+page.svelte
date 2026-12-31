@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ArrowClockwise, CircleNotch, ClockCounterClockwise, Trash } from 'phosphor-svelte';
+	import { ArrowClockwise, CaretRight, CircleNotch, ClockCounterClockwise, Trash } from 'phosphor-svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import SiteHeader from '$lib/components/site-header.svelte';
@@ -29,6 +29,7 @@
 			.filter((download) => terminalStatuses.has(download.status))
 			.sort((a, b) => (b.added_time ?? 0) - (a.added_time ?? 0))
 	);
+	const invalidDateRange = $derived(Boolean(fromDate && toDate && fromDate > toDate));
 
 	async function request(path: string, init: RequestInit = {}) {
 		const response = await fetch(path, init);
@@ -118,6 +119,10 @@
 	async function clearHistory(rangeOnly: boolean) {
 		if (rangeOnly && !fromDate && !toDate) {
 			toast.error('Choose a start or end date first.');
+			return;
+		}
+		if (rangeOnly && invalidDateRange) {
+			toast.error('The start date must be on or before the end date.');
 			return;
 		}
 		const description = rangeOnly
@@ -251,16 +256,17 @@
 						<div class="flex flex-wrap items-end gap-2 rounded-md border border-border bg-muted/20 p-3">
 							<div class="grid gap-1.5">
 								<label for="history-from" class="text-xs font-medium text-muted-foreground">From</label>
-								<Input id="history-from" type="date" bind:value={fromDate} class="h-9 w-40" />
+								<Input id="history-from" type="date" bind:value={fromDate} aria-invalid={invalidDateRange} class="h-9 w-40 max-w-full" />
 							</div>
 							<div class="grid gap-1.5">
 								<label for="history-to" class="text-xs font-medium text-muted-foreground">Through</label>
-								<Input id="history-to" type="date" bind:value={toDate} class="h-9 w-40" />
+								<Input id="history-to" type="date" bind:value={toDate} aria-invalid={invalidDateRange} class="h-9 w-40 max-w-full" />
 							</div>
-							<Button variant="outline" size="sm" disabled={deleting || (!fromDate && !toDate)} onclick={() => clearHistory(true)}>
+							<Button variant="outline" size="sm" disabled={deleting || invalidDateRange || (!fromDate && !toDate)} onclick={() => clearHistory(true)}>
 								Clear period
 							</Button>
 						</div>
+						{#if invalidDateRange}<p class="text-xs text-destructive" role="alert">The start date must be on or before the end date.</p>{/if}
 					</div>
 				</div>
 
@@ -275,32 +281,20 @@
 						<p class="mt-1 text-xs text-muted-foreground">Completed, failed, and cancelled downloads will appear here.</p>
 					</div>
 				{:else}
-					<ul class="divide-y divide-border">
+					<ul>
 						{#each history as download (download.id)}
-							<li class="flex items-center gap-3 px-4 py-3 sm:px-5">
-								<div class="min-w-0 flex-1">
-									<p class="truncate text-sm font-medium">{download.name || 'Unnamed download'}</p>
-									<p class="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground">
+							<li class="ledger-row grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-4 sm:px-5">
+								<div class="min-w-0">
+									<p class="truncate text-sm font-medium" title={download.name || 'Unnamed download'}>{download.name || 'Unnamed download'}</p>
+									<p class="mt-1.5 flex flex-wrap gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums">
 										<span>{dateLabel(download.added_time)}</span>
 										{#if sizeLabel(download)}<span>· {sizeLabel(download)}</span>{/if}
 									</p>
-									{#if download.error_message}<p class="mt-1 text-xs text-destructive">{download.error_message}</p>{/if}
-									{#if download.original_link}<p class="mt-1 break-all text-xs">Source: {download.original_link}</p>{/if}
-									{#if download.output_path}<p class="mt-1 break-all text-xs">Save path: {download.output_path}</p>{/if}
-									{#if download.files?.length}
-										<details class="mt-2 text-xs text-muted-foreground">
-											<summary class="cursor-pointer">Files ({download.files.length})</summary>
-											<ul aria-label="Download files" class="mt-2 grid gap-1 rounded-lg border border-border px-3 py-2">
-												{#each download.files as file}
-													<li class="flex gap-2">
-														<span class="min-w-0 flex-1 break-all font-mono">{file.name || 'Unnamed file'}</span>
-														<span class="shrink-0 tabular-nums">{file.size != null && file.size > 0 ? formatBytes(file.size) : '—'}</span>
-													</li>
-												{/each}
-											</ul>
-										</details>
-									{/if}
+									{#if download.error_message}<p class="mt-1.5 break-all text-xs text-destructive">{download.error_message}</p>{/if}
+									{#if download.original_link}<p class="mt-1.5 truncate font-mono text-[11px] text-muted-foreground/70" title={download.original_link}>Source: {download.original_link}</p>{/if}
+									{#if download.output_path}<p class="mt-1.5 truncate font-mono text-[11px] text-muted-foreground/70" title={download.output_path}>Save path: {download.output_path}</p>{/if}
 								</div>
+								<div class="flex flex-wrap items-center gap-2 self-start">
 								<StatusBadge status={download.status} />
 								{#if ['failed', 'rd_error', 'cancelled'].includes(download.status)}
 									<Button
@@ -318,6 +312,20 @@
 								<Button variant="ghost" size="icon" aria-label={`Remove ${download.name} from history`} disabled={deletingId === download.id || deleting} onclick={() => removeOne(download)}>
 									{#if deletingId === download.id}<CircleNotch class="size-4 animate-spin" />{:else}<Trash class="size-4" />{/if}
 								</Button>
+								</div>
+								{#if download.files?.length}
+									<details class="group/files min-w-0 text-xs text-muted-foreground sm:col-span-2">
+										<summary class="flex w-fit cursor-pointer list-none items-center gap-1 rounded-md py-1 pr-2 transition hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden"><CaretRight class="size-3.5 transition-transform group-open/files:rotate-90" /> Files ({download.files.length})</summary>
+										<ul aria-label="Download files" class="mt-2 grid gap-0.5 rounded-lg border border-border px-3 py-2">
+											{#each download.files as file}
+												<li class="flex items-center gap-2 py-1 text-[11px]">
+													<span class="min-w-0 flex-1 truncate font-mono" title={file.name || 'Unnamed file'}>{file.name || 'Unnamed file'}</span>
+													<span class="shrink-0 font-mono tabular-nums">{file.size != null && file.size > 0 ? formatBytes(file.size) : '—'}</span>
+												</li>
+											{/each}
+										</ul>
+									</details>
+								{/if}
 							</li>
 						{/each}
 					</ul>
