@@ -14,6 +14,19 @@ rd_api_key = ""
 # Folder for completed downloads. Defaults to <data_dir>/downloads when empty.
 # download_folder = "/Volumes/Media/Downloads"
 
+# Optional named destination folder presets for one-click selection in the folder picker.
+# [[folder_presets]]
+# name = "Downloads"
+# path = "/Volumes/Media/Downloads"
+#
+# [[folder_presets]]
+# name = "Archives"
+# path = "/Volumes/Media/Archives"
+#
+# [[folder_presets]]
+# name = "NAS"
+# path = "/mnt/nas/incoming"
+
 # Local downloads running at once (1-20).
 max_concurrent = 3
 

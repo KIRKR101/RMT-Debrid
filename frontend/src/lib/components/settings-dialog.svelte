@@ -1,11 +1,17 @@
 <script lang="ts">
-	import { CircleNotch, Check, WarningCircle, X } from 'phosphor-svelte';
+	import { CircleNotch, Check, FolderOpen, Plus, Trash, WarningCircle, X } from 'phosphor-svelte';
+	import FolderBrowserDialog from '$lib/components/folder-browser-dialog.svelte';
 	import * as Alert from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Input } from '$lib/components/ui/input';
 	import { formatDateShort } from '$lib/format';
+	import {
+		normalizeFolderPresets,
+		setFolderPresets,
+		type FolderPreset
+	} from '$lib/folder-presets.svelte';
 	import { toast } from 'svelte-sonner';
 
 	export type Account = {
@@ -17,6 +23,7 @@
 
 	type SettingsData = {
 		download_folder: string;
+		folder_presets: FolderPreset[];
 		max_concurrent_downloads: number;
 		rd_api_key_set: boolean;
 		rd_api_key_hint: string;
@@ -50,6 +57,7 @@
 
 	let settings = $state<SettingsData>({
 		download_folder: '',
+		folder_presets: [],
 		max_concurrent_downloads: 1,
 		rd_api_key_set: false,
 		rd_api_key_hint: '',
@@ -86,12 +94,66 @@
 	let saving = $state(false);
 	let testingWebhook = $state(false);
 	let discardSettingsDialogOpen = $state(false);
+	let folderBrowserOpen = $state(false);
+	let folderBrowserTarget = $state<number | null>(null);
+	let folderBrowserInitialPath = $state('');
 	let settingsSnapshot = $state('');
 	let settingsBaseline = $state<SettingsData | null>(null);
+
+	function clonePresets(presets: FolderPreset[]) {
+		return presets.map((preset) => ({ name: preset.name, path: preset.path }));
+	}
+
+	function folderBasename(path: string): string {
+		const trimmed = path.trim().replace(/[\\/]+$/, '');
+		if (!trimmed) return '';
+		const parts = trimmed.split(/[\\/]/).filter(Boolean);
+		return parts[parts.length - 1] ?? trimmed;
+	}
+
+	function uniquePresetName(base: string): string {
+		const candidate = base.trim() || 'Folder';
+		const existing = new Set(settings.folder_presets.map((p) => p.name.trim().toLowerCase()));
+		if (!existing.has(candidate.toLowerCase())) return candidate;
+		let n = 2;
+		while (existing.has(`${candidate} ${n}`.toLowerCase())) n++;
+		return `${candidate} ${n}`;
+	}
+
+	function addPreset() {
+		if (settings.folder_presets.length >= 50) return;
+		settings.folder_presets = [...settings.folder_presets, { name: '', path: '' }];
+	}
+
+	function browseForPreset(index: number) {
+		folderBrowserTarget = index;
+		folderBrowserInitialPath = settings.folder_presets[index]?.path || settings.download_folder;
+		folderBrowserOpen = true;
+	}
+
+	function handleFolderBrowserSelect(selectedPath: string) {
+		if (folderBrowserTarget === null) return;
+		const target = settings.folder_presets[folderBrowserTarget];
+		if (!target) return;
+		const nextName = target.name.trim()
+			? target.name
+			: uniquePresetName(folderBasename(selectedPath));
+		settings.folder_presets = settings.folder_presets.map((preset, index) =>
+			index === folderBrowserTarget ? { name: nextName, path: selectedPath } : preset
+		);
+	}
+
+	function removePreset(index: number) {
+		settings.folder_presets = settings.folder_presets.filter((_, i) => i !== index);
+	}
 
 	function settingsFingerprint(value: SettingsData = settings) {
 		return JSON.stringify({
 			download_folder: value.download_folder,
+			folder_presets: value.folder_presets.map((preset) => ({
+				name: preset.name,
+				path: preset.path
+			})),
 			max_concurrent_downloads: Number(value.max_concurrent_downloads),
 			webhook_url: value.webhook_url,
 			webhook_events: [...value.webhook_events].sort(),
@@ -124,9 +186,16 @@
 		settingsLoading = true;
 		settingsLoadError = '';
 		try {
-			settings = await request('/api/settings');
+			const data = await request('/api/settings');
+			const folderPresets = normalizeFolderPresets(data.folder_presets);
+			settings = {
+				...data,
+				folder_presets: clonePresets(folderPresets)
+			};
+			setFolderPresets(folderPresets);
 			settingsBaseline = {
 				...settings,
+				folder_presets: clonePresets(settings.folder_presets),
 				webhook_events: [...settings.webhook_events]
 			};
 			settingsSnapshot = settingsFingerprint();
@@ -145,11 +214,16 @@
 			prowlarrApiKey = '';
 			settingsMessage = null;
 			discardSettingsDialogOpen = false;
+			folderBrowserOpen = false;
 			void fetchSettings();
 		}
 	});
 
 	function protectSettingsDialog(event: Event) {
+		if (folderBrowserOpen) {
+			event.preventDefault();
+			return;
+		}
 		if (!settingsDirty || saving) return;
 		event.preventDefault();
 		discardSettingsDialogOpen = true;
@@ -165,7 +239,11 @@
 
 	function discardSettingsChanges() {
 		if (settingsBaseline)
-			settings = { ...settingsBaseline, webhook_events: [...settingsBaseline.webhook_events] };
+			settings = {
+				...settingsBaseline,
+				folder_presets: clonePresets(settingsBaseline.folder_presets),
+				webhook_events: [...settingsBaseline.webhook_events]
+			};
 		apiKey = '';
 		appPassword = '';
 		webhookToken = '';
@@ -177,6 +255,29 @@
 
 	async function saveSettings() {
 		if (saving || settingsLoading || settingsLoadError) return;
+		const normalizedPresets: FolderPreset[] = [];
+		const seenNames = new Set<string>();
+		for (const preset of settings.folder_presets) {
+			const name = preset.name.trim();
+			const path = preset.path.trim();
+			if (!name || !path) {
+				settingsMessage = {
+					type: 'error',
+					text: 'Each destination preset requires both a name and a folder path.'
+				};
+				return;
+			}
+			const key = name.toLowerCase();
+			if (seenNames.has(key)) {
+				settingsMessage = {
+					type: 'error',
+					text: `Duplicate destination preset name: "${name}".`
+				};
+				return;
+			}
+			seenNames.add(key);
+			normalizedPresets.push({ name, path });
+		}
 		saving = true;
 		settingsMessage = null;
 		try {
@@ -187,6 +288,7 @@
 					rd_api_key: apiKey || null,
 					app_password: appPassword || null,
 					download_folder: settings.download_folder,
+					folder_presets: normalizedPresets,
 					max_concurrent_downloads: Number(settings.max_concurrent_downloads),
 					webhook_url: settings.webhook_url,
 					webhook_token: webhookToken || null,
@@ -198,9 +300,15 @@
 					torrentio_filter: settings.torrentio_filter
 				})
 			});
-			settings = data;
+			const savedPresets = normalizeFolderPresets(data.folder_presets);
+			settings = {
+				...data,
+				folder_presets: clonePresets(savedPresets)
+			};
+			setFolderPresets(savedPresets);
 			settingsBaseline = {
 				...settings,
+				folder_presets: clonePresets(settings.folder_presets),
 				webhook_events: [...settings.webhook_events]
 			};
 			settingsSnapshot = settingsFingerprint();
@@ -265,11 +373,13 @@
 						variant="outline"
 						size="sm"
 						class="h-8"
-						onclick={() => (discardSettingsDialogOpen = false)}>Keep editing</Button
+						onclick={() => (discardSettingsDialogOpen = false)}
 					>
-					<Button variant="destructive" size="sm" class="h-8" onclick={discardSettingsChanges}
-						>Discard changes</Button
-					>
+						Keep editing
+					</Button>
+					<Button variant="destructive" size="sm" class="h-8" onclick={discardSettingsChanges}>
+						Discard changes
+					</Button>
 				</Dialog.Footer>
 			</div>
 		{:else}
@@ -284,8 +394,10 @@
 					size="icon-sm"
 					class="absolute top-3 right-3 shrink-0 text-muted-foreground hover:text-foreground"
 					onclick={requestSettingsClose}
-					aria-label="Close settings"><X class="size-4" /></Button
+					aria-label="Close settings"
 				>
+					<X class="size-4" />
+				</Button>
 			</div>
 
 			<div
@@ -306,8 +418,10 @@
 							variant="outline"
 							size="xs"
 							class="h-7 shrink-0"
-							onclick={() => void fetchSettings()}>Retry</Button
+							onclick={() => void fetchSettings()}
 						>
+							Retry
+						</Button>
 					</Alert.Root>
 				{:else}
 					<div class="grid gap-8">
@@ -338,9 +452,9 @@
 								</dl>
 							{:else if accountError}
 								<Alert.Root variant="destructive">
-									<Alert.Description class="text-[13px]"
-										>{accountError}. Check your API key below.</Alert.Description
-									>
+									<Alert.Description class="text-[13px]">
+										{accountError}. Check your API key below.
+									</Alert.Description>
 								</Alert.Root>
 							{:else}
 								<div
@@ -378,9 +492,9 @@
 										Access
 									</h4>
 									<div class="grid gap-2">
-										<label for="api-key" class="text-[13px] leading-none font-medium"
-											>Real-Debrid API key</label
-										>
+										<label for="api-key" class="text-[13px] leading-none font-medium">
+											Real-Debrid API key
+										</label>
 										<Input
 											id="api-key"
 											type="password"
@@ -396,20 +510,20 @@
 											class="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground"
 										>
 											{#if settings.rd_api_key_set}
-												<span
-													>Key set: <span class="font-mono"
-														>•••{settings.rd_api_key_hint.slice(-4)}</span
-													></span
-												>
+												<span>
+													Key set: <span class="font-mono">
+														•••{settings.rd_api_key_hint.slice(-4)}
+													</span>
+												</span>
 											{:else}
 												<span>No key configured yet</span>
 											{/if}
 										</p>
 									</div>
 									<div class="grid gap-2">
-										<label for="app-password" class="text-[13px] leading-none font-medium"
-											>Password</label
-										>
+										<label for="app-password" class="text-[13px] leading-none font-medium">
+											Password
+										</label>
 										<Input
 											id="app-password"
 											type="password"
@@ -435,9 +549,9 @@
 									</h4>
 									<div class="grid gap-5 sm:grid-cols-[minmax(0,4fr)_minmax(8rem,1fr)]">
 										<div class="grid gap-2">
-											<label for="download-folder" class="text-[13px] leading-none font-medium"
-												>Download folder</label
-											>
+											<label for="download-folder" class="text-[13px] leading-none font-medium">
+												Download folder
+											</label>
 											<Input
 												id="download-folder"
 												bind:value={settings.download_folder}
@@ -450,9 +564,9 @@
 											/>
 										</div>
 										<div class="grid gap-2">
-											<label for="max-concurrent" class="text-[13px] leading-none font-medium"
-												>Concurrent</label
-											>
+											<label for="max-concurrent" class="text-[13px] leading-none font-medium">
+												Concurrent
+											</label>
 											<Input
 												id="max-concurrent"
 												type="number"
@@ -465,6 +579,89 @@
 												class="h-8 w-24 tabular-nums"
 											/>
 										</div>
+									</div>
+									<div class="grid gap-2.5 pt-1">
+										<div class="flex items-center justify-between gap-3">
+											<div class="grid gap-0.5">
+												<span class="text-[13px] leading-none font-medium">
+													Destination presets
+												</span>
+												<span class="text-xs leading-4 text-muted-foreground">
+													One-click server folders shown in the folder picker
+												</span>
+											</div>
+											<Button
+												type="button"
+												variant="outline"
+												size="sm"
+												class="h-7 shrink-0 gap-1 px-2.5 text-xs"
+												disabled={saving || settings.folder_presets.length >= 50}
+												onclick={addPreset}
+											>
+												<Plus class="size-3.5" /> Add preset
+											</Button>
+										</div>
+										{#if settings.folder_presets.length === 0}
+											<p
+												class="rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-xs leading-4 text-muted-foreground"
+											>
+												No presets saved yet. Add favorite paths like Downloads, Archives, or NAS.
+											</p>
+										{:else}
+											<div class="grid gap-2">
+												{#each settings.folder_presets as preset, index (index)}
+													<div
+														class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-border bg-muted/20 p-2 sm:grid-cols-[8.5rem_minmax(0,1fr)_auto] sm:border-0 sm:bg-transparent sm:p-0"
+													>
+														<Input
+															bind:value={preset.name}
+															disabled={saving}
+															maxlength={64}
+															autocomplete="off"
+															placeholder="Downloads"
+															aria-label={`Preset ${index + 1} name`}
+															class="h-8 text-[13px]"
+														/>
+														<div class="col-span-2 flex min-w-0 items-center gap-1.5 sm:col-span-1">
+															<Input
+																bind:value={preset.path}
+																disabled={saving}
+																maxlength={1024}
+																autocomplete="off"
+																spellcheck="false"
+																placeholder="/Volumes/Media/Downloads"
+																aria-label={`Preset ${index + 1} path`}
+																class="h-8 min-w-0 flex-1 font-mono text-[13px]"
+															/>
+															<Button
+																type="button"
+																variant="outline"
+																size="icon-sm"
+																disabled={saving}
+																onclick={() => browseForPreset(index)}
+																aria-label={`Browse folder for preset ${preset.name.trim() || index + 1}`}
+																title="Browse server folders"
+																class="size-8 shrink-0"
+															>
+																<FolderOpen class="size-3.5" />
+															</Button>
+														</div>
+														<Button
+															type="button"
+															variant="ghost"
+															size="icon-sm"
+															disabled={saving}
+															onclick={() => removePreset(index)}
+															aria-label={`Remove preset ${preset.name.trim() || index + 1}`}
+															title="Remove preset"
+															class="col-start-2 row-start-1 size-8 shrink-0 text-muted-foreground hover:text-destructive sm:col-start-auto sm:row-start-auto"
+														>
+															<Trash class="size-3.5" />
+														</Button>
+													</div>
+												{/each}
+											</div>
+										{/if}
 									</div>
 								</section>
 								<section
@@ -479,9 +676,9 @@
 									</h4>
 									<div class="grid gap-5">
 										<div class="grid gap-1.5">
-											<label for="webhook-url" class="text-[13px] leading-none font-medium"
-												>Completion webhook</label
-											>
+											<label for="webhook-url" class="text-[13px] leading-none font-medium">
+												Completion webhook
+											</label>
 											<div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
 												<Input
 													id="webhook-url"
@@ -513,9 +710,9 @@
 											</p>
 										</div>
 										<div class="grid gap-2">
-											<label for="webhook-token" class="text-[13px] leading-none font-medium"
-												>Webhook bearer token</label
-											>
+											<label for="webhook-token" class="text-[13px] leading-none font-medium">
+												Webhook bearer token
+											</label>
 											<Input
 												id="webhook-token"
 												type="password"
@@ -529,9 +726,9 @@
 											/>
 										</div>
 										<fieldset class="grid gap-2">
-											<legend class="pb-2 text-[13px] leading-none font-medium"
-												>Notify me about</legend
-											>
+											<legend class="pb-2 text-[13px] leading-none font-medium">
+												Notify me about
+											</legend>
 											<div class="grid gap-2 rounded-lg border border-border bg-muted/30 p-3">
 												{#each webhookEventOptions as [event, label]}
 													{const checked = $derived(settings.webhook_events.includes(event))}
@@ -575,9 +772,9 @@
 										<legend class="sr-only">Discovery providers</legend>
 										<div class="grid gap-5">
 											<div class="grid gap-2">
-												<label for="prowlarr-url" class="text-[13px] leading-none font-medium"
-													>Prowlarr URL</label
-												>
+												<label for="prowlarr-url" class="text-[13px] leading-none font-medium">
+													Prowlarr URL
+												</label>
 												<Input
 													id="prowlarr-url"
 													bind:value={settings.prowlarr_url}
@@ -589,9 +786,9 @@
 												/>
 											</div>
 											<div class="grid gap-2">
-												<label for="prowlarr-key" class="text-[13px] leading-none font-medium"
-													>Prowlarr API key</label
-												>
+												<label for="prowlarr-key" class="text-[13px] leading-none font-medium">
+													Prowlarr API key
+												</label>
 												<Input
 													id="prowlarr-key"
 													type="password"
@@ -605,9 +802,9 @@
 												/>
 											</div>
 											<div class="grid gap-2">
-												<label for="prowlarr-limit" class="text-[13px] leading-none font-medium"
-													>Prowlarr result limit</label
-												>
+												<label for="prowlarr-limit" class="text-[13px] leading-none font-medium">
+													Prowlarr result limit
+												</label>
 												<Input
 													id="prowlarr-limit"
 													type="number"
@@ -620,9 +817,9 @@
 												/>
 											</div>
 											<div class="grid gap-2">
-												<label for="torrentio-url" class="text-[13px] leading-none font-medium"
-													>Torrentio URL</label
-												>
+												<label for="torrentio-url" class="text-[13px] leading-none font-medium">
+													Torrentio URL
+												</label>
 												<Input
 													id="torrentio-url"
 													bind:value={settings.torrentio_url}
@@ -634,9 +831,9 @@
 												/>
 											</div>
 											<div class="grid gap-2">
-												<label for="torrentio-filter" class="text-[13px] leading-none font-medium"
-													>Torrentio filter</label
-												>
+												<label for="torrentio-filter" class="text-[13px] leading-none font-medium">
+													Torrentio filter
+												</label>
 												<Input
 													id="torrentio-filter"
 													bind:value={settings.torrentio_filter}
@@ -680,9 +877,9 @@
 					{/if}
 				</div>
 				<div class="flex shrink-0 items-center gap-2">
-					<Button variant="outline" size="sm" class="h-8" onclick={requestSettingsClose}
-						>Cancel</Button
-					>
+					<Button variant="outline" size="sm" class="h-8" onclick={requestSettingsClose}>
+						Cancel
+					</Button>
 					<Button
 						type="submit"
 						form="settings-form"
@@ -699,3 +896,12 @@
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>
+
+<FolderBrowserDialog
+	bind:open={folderBrowserOpen}
+	initialPath={folderBrowserInitialPath}
+	title="Choose preset folder"
+	description="Navigate to a server folder to save as a one-click destination preset."
+	showPresets={false}
+	onSelect={handleFolderBrowserSelect}
+/>

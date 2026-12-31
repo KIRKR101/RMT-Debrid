@@ -20,7 +20,7 @@ class TomlConfigTests(unittest.TestCase):
         self._globals = {
             name: getattr(config_module, name)
             for name in (
-                "RD_API_KEY", "DOWNLOAD_FOLDER", "MAX_CONCURRENT_DOWNLOADS",
+                "RD_API_KEY", "DOWNLOAD_FOLDER", "FOLDER_PRESETS", "MAX_CONCURRENT_DOWNLOADS",
                 "WEBHOOK_URL", "WEBHOOK_TOKEN", "WEBHOOK_EVENTS",
                 "TORRENTIO_FILTER", "TORRENTIO_URL",
                 "_CONFIG_PATH",
@@ -119,13 +119,64 @@ class TomlConfigTests(unittest.TestCase):
             self.assertTrue(second["torrentio_credentials_set"])
             self.assertEqual(config_module.TORRENTIO_FILTER, "sort=seeders|realdebrid=private-token")
 
+    def test_folder_presets_round_trip_and_preserve_on_other_updates(self):
+        tmp = Path(tempfile.mkdtemp(prefix="rmt-presets-"))
+        unmounted_nas = tmp / "unmounted-nas"
+        presets = [
+            {"name": "Downloads", "path": str(tmp / "downloads")},
+            {"name": "Archives", "path": str(tmp / "archives")},
+            {"name": "NAS", "path": str(unmounted_nas)},
+        ]
+        with patch.object(config_module, "_CONFIG_PATH", tmp / "config.toml"):
+            first = config_module.update_settings(
+                rd_api_key="key",
+                download_folder=str(tmp / "downloads"),
+                folder_presets=presets,
+            )
+            self.assertEqual(first["folder_presets"], presets)
+            # Preset paths must not be auto-created (e.g. unmounted NAS shares).
+            self.assertFalse(unmounted_nas.exists())
+
+            # Updating another setting without passing folder_presets preserves them.
+            second = config_module.update_settings(max_concurrent_downloads=5)
+            self.assertEqual(second["folder_presets"], presets)
+
+            # Passing an empty list clears presets.
+            third = config_module.update_settings(folder_presets=[])
+            self.assertEqual(third["folder_presets"], [])
+
+    def test_folder_presets_validation_rejects_invalid_entries(self):
+        tmp = Path(tempfile.mkdtemp(prefix="rmt-presets-invalid-"))
+        with patch.object(config_module, "_CONFIG_PATH", tmp / "config.toml"):
+            with self.assertRaises(ValueError):
+                config_module.update_settings(
+                    rd_api_key="key",
+                    download_folder=str(tmp / "downloads"),
+                    folder_presets=[{"name": "   ", "path": "/tmp/a"}],
+                )
+            with self.assertRaises(ValueError):
+                config_module.update_settings(
+                    rd_api_key="key",
+                    download_folder=str(tmp / "downloads"),
+                    folder_presets=[
+                        {"name": "NAS", "path": "/mnt/nas1"},
+                        {"name": "nas", "path": "/mnt/nas2"},
+                    ],
+                )
+            with self.assertRaises(ValueError):
+                config_module.update_settings(
+                    rd_api_key="key",
+                    download_folder=str(tmp / "downloads"),
+                    folder_presets=[{"name": "Bad", "path": "/mnt/\x00nas"}],
+                )
+
 
 class SetupEndpointTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self._globals = {
             name: getattr(config_module, name)
             for name in (
-                "RD_API_KEY", "DOWNLOAD_FOLDER", "MAX_CONCURRENT_DOWNLOADS",
+                "RD_API_KEY", "DOWNLOAD_FOLDER", "FOLDER_PRESETS", "MAX_CONCURRENT_DOWNLOADS",
                 "WEBHOOK_URL", "WEBHOOK_TOKEN", "WEBHOOK_EVENTS", "APP_PASSWORD",
                 "PROWLARR_URL", "PROWLARR_API_KEY", "PROWLARR_RESULT_LIMIT",
                 "TORRENTIO_URL", "TORRENTIO_FILTER",
@@ -199,6 +250,30 @@ class SetupEndpointTests(unittest.IsolatedAsyncioTestCase):
             out = await main.setup_test_webhook(main.TestWebhookRequest(url="https://example.test/hook"))
         self.assertEqual(out, {"success": True})
         deliver.assert_awaited_once_with("https://example.test/hook")
+
+    async def test_settings_endpoint_saves_folder_presets(self):
+        from routers import settings as settings_router
+
+        tmp = Path(tempfile.mkdtemp(prefix="rmt-settings-presets-"))
+        with patch.object(config_module, "_CONFIG_PATH", tmp / "config.toml"):
+            out = await settings_router.update_settings(
+                settings_router.SettingsUpdate(
+                    rd_api_key="key",
+                    download_folder=str(tmp / "downloads"),
+                    folder_presets=[
+                        settings_router.FolderPreset(name="Downloads", path=str(tmp / "downloads")),
+                        settings_router.FolderPreset(name="Archives", path=str(tmp / "archives")),
+                    ],
+                ),
+                auth=None,
+            )
+        self.assertEqual(
+            out["folder_presets"],
+            [
+                {"name": "Downloads", "path": str(tmp / "downloads")},
+                {"name": "Archives", "path": str(tmp / "archives")},
+            ],
+        )
 
 
 class ValidateTokenTests(unittest.IsolatedAsyncioTestCase):

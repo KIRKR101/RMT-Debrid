@@ -30,9 +30,9 @@
 <div class="console-strip px-3 py-3 sm:px-5 sm:py-4">
 	<div class="mb-3 flex items-center justify-between gap-3">
 		<p class="text-sm font-semibold tracking-tight text-foreground">New download</p>
-		<span class="shrink-0 font-mono text-[10px] tracking-wide text-muted-foreground"
-			>MAGNET / HTTP</span
-		>
+		<span class="shrink-0 font-mono text-[10px] tracking-wide text-muted-foreground">
+			MAGNET / HTTP
+		</span>
 	</div>
 	<form
 		class="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center"
@@ -87,28 +87,35 @@
 		</Button>
 	</form>
 	<div class="mt-2">
-		<label for="download-destination" class="text-xs text-muted-foreground"
-			>Download folder (optional, on server)</label
-		>
-		<FolderPicker id="download-destination" bind:value={downloadFolder} showIcon inputClass="border-transparent bg-transparent placeholder:font-sans placeholder:text-[13px]" />
+		<label for="download-destination" class="text-xs text-muted-foreground">
+			Download folder (optional, on server)
+		</label>
+		<FolderPicker
+			id="download-destination"
+			bind:value={downloadFolder}
+			showIcon
+			presetDisplay="select"
+			inputClass="border-transparent bg-transparent placeholder:font-sans placeholder:text-[13px]"
+		/>
 	</div>
 	{#if linkType !== 'empty' || formMessage}
-	<div class="mt-3 flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1">
-		{#if linkType === 'magnet'}
-			<span class="font-mono text-[11px] tracking-tight text-muted-foreground">magnet detected</span
-			>
-		{:else if linkType === 'direct'}
-			<span class="font-mono text-[11px] tracking-tight text-muted-foreground"
-				>direct link detected</span
-			>
-		{/if}
-		{#if formMessage}
-			<p id="link-help" class="text-[13px] text-destructive" role="alert">{formMessage}</p>
-		{:else if linkType === 'invalid'}
-			<p id="link-help" class="text-[13px] text-destructive" role="alert">
-				Enter a valid magnet or http(s) link
-			</p>
-		{/if}
-	</div>
+		<div class="mt-3 flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1">
+			{#if linkType === 'magnet'}
+				<span class="font-mono text-[11px] tracking-tight text-muted-foreground">
+					magnet detected
+				</span>
+			{:else if linkType === 'direct'}
+				<span class="font-mono text-[11px] tracking-tight text-muted-foreground">
+					direct link detected
+				</span>
+			{/if}
+			{#if formMessage}
+				<p id="link-help" class="text-[13px] text-destructive" role="alert">{formMessage}</p>
+			{:else if linkType === 'invalid'}
+				<p id="link-help" class="text-[13px] text-destructive" role="alert">
+					Enter a valid magnet or http(s) link
+				</p>
+			{/if}
+		</div>
 	{/if}
 </div>

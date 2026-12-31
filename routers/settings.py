@@ -29,10 +29,16 @@ router = APIRouter(tags=["Settings"])
 STORAGE_CACHE_FILE = os.getenv("STORAGE_CACHE_FILE", str(config.DATA_DIR / "storage.json"))
 
 
+class FolderPreset(BaseModel):
+    name: str = Field(min_length=1, max_length=config.MAX_FOLDER_PRESET_NAME_LENGTH)
+    path: str = Field(min_length=1, max_length=config.MAX_FOLDER_PRESET_PATH_LENGTH)
+
+
 class SettingsUpdate(BaseModel):
     rd_api_key: Optional[str] = Field(default=None, max_length=256)
     app_password: Optional[str] = Field(default=None, max_length=256)
     download_folder: Optional[str] = Field(default=None, max_length=1024)
+    folder_presets: Optional[List[FolderPreset]] = Field(default=None, max_length=config.MAX_FOLDER_PRESETS)
     max_concurrent_downloads: Optional[int] = Field(default=None, ge=1, le=20)
     webhook_url: Optional[str] = Field(default=None, max_length=2048)
     webhook_token: Optional[str] = Field(default=None, max_length=512)
@@ -587,6 +593,11 @@ async def update_settings(settings: SettingsUpdate, auth=Depends(verify_api_key)
             rd_api_key=settings.rd_api_key,
             app_password=settings.app_password,
             download_folder=settings.download_folder,
+            folder_presets=(
+                [preset.model_dump() for preset in settings.folder_presets]
+                if settings.folder_presets is not None
+                else None
+            ),
             max_concurrent_downloads=settings.max_concurrent_downloads,
             webhook_url=settings.webhook_url,
             webhook_token=settings.webhook_token,

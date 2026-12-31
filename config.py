@@ -1,3 +1,4 @@
+import json
 import os
 import logging
 import tempfile
@@ -14,6 +15,67 @@ WEBHOOK_EVENT_NAMES = (
     "download.failed",
     "download.cancelled",
 )
+
+MAX_FOLDER_PRESETS = 50
+MAX_FOLDER_PRESET_NAME_LENGTH = 64
+MAX_FOLDER_PRESET_PATH_LENGTH = 1024
+
+
+def _folder_presets(value, *, strict: bool = False):
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError as exc:
+            if strict:
+                raise ValueError("Folder presets must be a valid list") from exc
+            logging.warning("Invalid FOLDER_PRESETS value; ignoring")
+            return []
+    if not isinstance(value, list):
+        if strict:
+            raise ValueError("Folder presets must be a list")
+        logging.warning("Invalid folder_presets value; ignoring")
+        return []
+    if strict and len(value) > MAX_FOLDER_PRESETS:
+        raise ValueError(f"At most {MAX_FOLDER_PRESETS} folder presets are allowed")
+
+    presets = []
+    seen_names = set()
+    for item in value:
+        if not isinstance(item, dict):
+            if strict:
+                raise ValueError("Each folder preset must include a name and path")
+            continue
+        name = str(item.get("name", "") or "").strip()
+        path = str(item.get("path", "") or "").strip()
+        if not name or not path:
+            if strict:
+                raise ValueError("Each folder preset requires both a name and a path")
+            continue
+        if "\x00" in name or "\x00" in path:
+            if strict:
+                raise ValueError("Folder preset name and path cannot contain null bytes")
+            continue
+        if len(name) > MAX_FOLDER_PRESET_NAME_LENGTH:
+            if strict:
+                raise ValueError(f"Folder preset name must be at most {MAX_FOLDER_PRESET_NAME_LENGTH} characters")
+            name = name[:MAX_FOLDER_PRESET_NAME_LENGTH]
+        if len(path) > MAX_FOLDER_PRESET_PATH_LENGTH:
+            if strict:
+                raise ValueError(f"Folder preset path must be at most {MAX_FOLDER_PRESET_PATH_LENGTH} characters")
+            continue
+        normalized_name = name.casefold()
+        if normalized_name in seen_names:
+            if strict:
+                raise ValueError(f"Duplicate folder preset name: {name}")
+            continue
+        seen_names.add(normalized_name)
+        presets.append({"name": name, "path": path})
+        if not strict and len(presets) >= MAX_FOLDER_PRESETS:
+            break
+    return presets
+
 
 def _webhook_events(value):
     if isinstance(value, list):
@@ -71,6 +133,7 @@ import tomli_w as _toml_writer
 _CANONICAL_KEYS = {
     "rd_api_key": ("RD_API_KEY",),
     "download_folder": ("DOWNLOAD_FOLDER",),
+    "folder_presets": ("FOLDER_PRESETS",),
     "max_concurrent": ("MAX_CONCURRENT", "MAX_CONCURRENT_DOWNLOADS"),
     "webhook_url": ("WEBHOOK_URL",),
     "webhook_token": ("WEBHOOK_TOKEN",),
@@ -217,6 +280,7 @@ def _safe_float(value, default: float, label: str) -> float:
 
 RD_API_KEY = _setting("rd_api_key")
 DOWNLOAD_FOLDER = _setting("download_folder", str(DATA_DIR / "downloads"))
+FOLDER_PRESETS = _folder_presets(_setting("folder_presets", []))
 SERVER_HOST = os.getenv("SERVER_HOST", "127.0.0.1")
 SERVER_PORT = _safe_int(os.getenv("SERVER_PORT", 8000), 8000, "SERVER_PORT")
 RELOAD = os.getenv("RELOAD", "False").lower() == "true"
@@ -283,6 +347,7 @@ def public_settings():
         "rd_api_key_set": bool(token),
         "rd_api_key_hint": f"{'•' * max(0, len(token) - 4)}{token[-4:]}" if token else "",
         "download_folder": DOWNLOAD_FOLDER,
+        "folder_presets": [dict(preset) for preset in FOLDER_PRESETS],
         "max_concurrent_downloads": MAX_CONCURRENT_DOWNLOADS,
         "webhook_url": WEBHOOK_URL,
         "webhook_token_set": bool(WEBHOOK_TOKEN),
@@ -327,17 +392,18 @@ def _validate_http_url(value: str, label: str) -> str:
     return value
 
 
-def update_settings(*, rd_api_key=None, download_folder=None, max_concurrent_downloads=None,
-                    webhook_url=None, webhook_token=None, webhook_events=None,
-                    app_password=None, prowlarr_url=None, prowlarr_api_key=None,
-                    prowlarr_result_limit=None, torrentio_url=None, torrentio_filter=None):
+def update_settings(*, rd_api_key=None, download_folder=None, folder_presets=None,
+                    max_concurrent_downloads=None, webhook_url=None, webhook_token=None,
+                    webhook_events=None, app_password=None, prowlarr_url=None,
+                    prowlarr_api_key=None, prowlarr_result_limit=None,
+                    torrentio_url=None, torrentio_filter=None):
     """Validate and atomically persist mutable settings, updating this module.
 
     Only explicitly provided values (or values already in the file) are
     written to config.toml. Environment-provided values stay effective at
     runtime but are never copied into the file.
     """
-    global RD_API_KEY, DOWNLOAD_FOLDER, MAX_CONCURRENT_DOWNLOADS, WEBHOOK_URL, WEBHOOK_TOKEN, WEBHOOK_EVENTS
+    global RD_API_KEY, DOWNLOAD_FOLDER, FOLDER_PRESETS, MAX_CONCURRENT_DOWNLOADS, WEBHOOK_URL, WEBHOOK_TOKEN, WEBHOOK_EVENTS
     global APP_PASSWORD, PROWLARR_URL, PROWLARR_API_KEY, PROWLARR_RESULT_LIMIT, TORRENTIO_URL, TORRENTIO_FILTER
     file_token = _saved.get("rd_api_key", "")
     if rd_api_key is not None and rd_api_key.strip():
@@ -397,8 +463,13 @@ def update_settings(*, rd_api_key=None, download_folder=None, max_concurrent_dow
         if not secrets:
             secrets = _split_torrentio_filter(file_torrentio_filter)[1]
         file_torrentio_filter = "|".join(public + secrets)
+    if folder_presets is None:
+        file_folder_presets = _folder_presets(_saved.get("folder_presets", []))
+    else:
+        file_folder_presets = _folder_presets(folder_presets, strict=True)
     Path(eff_folder).expanduser().mkdir(parents=True, exist_ok=True)
-    values = {"rd_api_key": file_token, "download_folder": file_folder, "max_concurrent": concurrency,
+    values = {"rd_api_key": file_token, "download_folder": file_folder,
+              "folder_presets": list(file_folder_presets), "max_concurrent": concurrency,
               "webhook_url": file_webhook_url, "webhook_token": file_webhook_token,
               "webhook_events": list(file_webhook_events),
               "app_password": new_password, "prowlarr_url": file_prowlarr_url,
@@ -409,6 +480,7 @@ def update_settings(*, rd_api_key=None, download_folder=None, max_concurrent_dow
     _saved.update(_normalize_keys(values))
     RD_API_KEY = _setting("rd_api_key")
     DOWNLOAD_FOLDER = str(Path((_setting("download_folder") or str(DATA_DIR / "downloads"))).expanduser())
+    FOLDER_PRESETS = _folder_presets(_setting("folder_presets", []))
     MAX_CONCURRENT_DOWNLOADS = int(_setting("max_concurrent", 3) or 3)
     WEBHOOK_URL, WEBHOOK_TOKEN = _setting("webhook_url", ""), _setting("webhook_token", "")
     WEBHOOK_EVENTS = _webhook_events(_setting("webhook_events", "download.completed"))
