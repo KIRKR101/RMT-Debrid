@@ -87,8 +87,7 @@
 	const builderPreview = $derived(
 		[
 			`sort=${builderSort}`,
-			...(builderExcludes.length ? [`qualityfilter=${[...builderExcludes].sort().join(',')}`] : []),
-			...(builderUseRdKey && setupKey.trim() ? [`realdebrid=${setupKey.trim()}`] : [])
+			...(builderExcludes.length ? [`qualityfilter=${[...builderExcludes].sort().join(',')}`] : [])
 		].join('|')
 	);
 
@@ -534,7 +533,10 @@
 					prowlarr_url: optional(setupProwlarrUrl),
 					prowlarr_api_key: optional(setupProwlarrKey),
 					torrentio_url: optional(setupTorrentioUrl),
-					torrentio_filter: optional(setupTorrentioFilter)
+					torrentio_filter: optional([
+						setupTorrentioFilter.trim(),
+						...(builderUseRdKey ? [`realdebrid=${setupKey.trim()}`] : [])
+					].filter(Boolean).join('|'))
 				})
 			});
 			setupRequired = false;

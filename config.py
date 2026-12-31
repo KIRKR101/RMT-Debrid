@@ -262,6 +262,19 @@ def is_configured() -> bool:
     """True once a Real-Debrid key has been provided via env or setup."""
     return bool(RD_API_KEY)
 
+_TORRENTIO_SECRET_OPTIONS = {"realdebrid", "premiumize", "alldebrid", "debridlink", "offcloud", "torbox", "easydebrid", "putio"}
+
+
+def _split_torrentio_filter(value):
+    public, secrets = [], []
+    for part in str(value or "").split("|"):
+        if not part:
+            continue
+        key, separator, _ = part.partition("=")
+        (secrets if separator and key.strip().lower() in _TORRENTIO_SECRET_OPTIONS else public).append(part)
+    return public, secrets
+
+
 def public_settings():
     """Return settings safe to send to the browser."""
     token = RD_API_KEY or ""
@@ -278,7 +291,8 @@ def public_settings():
         "app_password_set": bool(APP_PASSWORD),
         "torrentio_configured": bool(TORRENTIO_URL),
         "torrentio_url": TORRENTIO_URL,
-        "torrentio_filter": TORRENTIO_FILTER,
+        "torrentio_filter": "|".join(_split_torrentio_filter(TORRENTIO_FILTER)[0]),
+        "torrentio_credentials_set": bool(_split_torrentio_filter(TORRENTIO_FILTER)[1]),
         "prowlarr_configured": bool(PROWLARR_URL),
         "prowlarr_url": PROWLARR_URL,
         "prowlarr_api_key_set": bool(prowlarr_token),
@@ -379,7 +393,10 @@ def update_settings(*, rd_api_key=None, download_folder=None, max_concurrent_dow
         _validate_http_url(file_torrentio_url, "Torrentio URL")
     file_torrentio_filter = _saved.get("torrentio_filter", "")
     if torrentio_filter is not None:
-        file_torrentio_filter = torrentio_filter.strip()
+        public, secrets = _split_torrentio_filter(torrentio_filter.strip())
+        if not secrets:
+            secrets = _split_torrentio_filter(file_torrentio_filter)[1]
+        file_torrentio_filter = "|".join(public + secrets)
     Path(eff_folder).expanduser().mkdir(parents=True, exist_ok=True)
     values = {"rd_api_key": file_token, "download_folder": file_folder, "max_concurrent": concurrency,
               "webhook_url": file_webhook_url, "webhook_token": file_webhook_token,

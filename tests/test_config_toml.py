@@ -22,6 +22,7 @@ class TomlConfigTests(unittest.TestCase):
             for name in (
                 "RD_API_KEY", "DOWNLOAD_FOLDER", "MAX_CONCURRENT_DOWNLOADS",
                 "WEBHOOK_URL", "WEBHOOK_TOKEN", "WEBHOOK_EVENTS",
+                "TORRENTIO_FILTER", "TORRENTIO_URL",
                 "_CONFIG_PATH",
             )
         }
@@ -101,6 +102,22 @@ class TomlConfigTests(unittest.TestCase):
                     download_folder=str(tmp / "downloads"),
                     prowlarr_url="not-a-url",
                 )
+
+    def test_torrentio_secrets_are_hidden_and_preserved_when_filter_changes(self):
+        tmp = Path(tempfile.mkdtemp(prefix="rmt-toml-"))
+        with patch.object(config_module, "_CONFIG_PATH", tmp / "config.toml"), \
+             patch.dict(os.environ, {"TORRENTIO_FILTER": ""}):
+            os.environ.pop("TORRENTIO_FILTER")
+            first = config_module.update_settings(
+                rd_api_key="key", download_folder=str(tmp / "downloads"),
+                torrentio_filter="sort=quality|realdebrid=private-token|qualityfilter=cam",
+            )
+            self.assertEqual(first["torrentio_filter"], "sort=quality|qualityfilter=cam")
+            self.assertTrue(first["torrentio_credentials_set"])
+            second = config_module.update_settings(torrentio_filter="sort=seeders")
+            self.assertEqual(second["torrentio_filter"], "sort=seeders")
+            self.assertTrue(second["torrentio_credentials_set"])
+            self.assertEqual(config_module.TORRENTIO_FILTER, "sort=seeders|realdebrid=private-token")
 
 
 class SetupEndpointTests(unittest.IsolatedAsyncioTestCase):

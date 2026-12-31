@@ -108,8 +108,8 @@ async def search(media_type: str, imdb_id: str, season: Optional[int] = None, ep
         response = await rd_api.http_client.get(url, timeout=rd_api.HTTPX_TIMEOUT, headers={"User-Agent": "RMT-Debrid"})
         response.raise_for_status()
         streams = response.json().get("streams", [])
-    except (httpx.HTTPError, ValueError) as exc:
-        raise RuntimeError(f"Torrentio request failed: {exc}") from exc
+    except (httpx.HTTPError, ValueError):
+        raise RuntimeError("Torrentio request failed. Check the server and filter settings.") from None
 
     results = []
     seen = set()

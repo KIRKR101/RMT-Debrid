@@ -53,6 +53,7 @@
 		prowlarr_result_limit: number;
 		torrentio_url: string;
 		torrentio_filter: string;
+		torrentio_credentials_set: boolean;
 	};
 
 	type StorageData = {
@@ -94,7 +95,8 @@
 		prowlarr_api_key_set: false,
 		prowlarr_result_limit: 20,
 		torrentio_url: '',
-		torrentio_filter: ''
+		torrentio_filter: '',
+		torrentio_credentials_set: false
 	});
 
 	let apiKey = $state('');
@@ -951,6 +953,11 @@
 													autocomplete="off"
 													class="h-8 font-mono text-[13px]"
 												/>
+												<p class="text-xs leading-4 text-muted-foreground">
+													{settings.torrentio_credentials_set
+														? 'A provider key is configured, hidden here, and applied on the server.'
+														: 'This field shows the current filter. No provider key is configured in it.'}
+												</p>
 											</div>
 										</div>
 									</fieldset>
