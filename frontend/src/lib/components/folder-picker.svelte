@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { ArrowUp, CircleNotch, Folder, FolderOpen } from 'phosphor-svelte';
+	import { ArrowUp, CircleNotch, Folder, FolderOpen, Folders } from 'phosphor-svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 
-	let { value = $bindable(''), id }: { value: string; id: string } = $props();
+	let { value = $bindable(''), id, inputClass = '', showIcon = false }: { value: string; id: string; inputClass?: string; showIcon?: boolean } = $props();
 	let open = $state(false);
 	let loading = $state(false);
 	let error = $state('');
@@ -48,14 +48,17 @@
 </script>
 
 <div class="flex min-w-0 gap-2">
+	<div class="relative min-w-0 flex-1">
+	{#if showIcon}<Folders class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />{/if}
 	<Input
 		{id}
 		bind:value
 		placeholder="Use default download folder"
 		autocomplete="off"
 		spellcheck="false"
-		class="h-9 min-w-0 font-mono text-[13px]"
+		class={`h-9 min-w-0 font-mono text-[13px] ${showIcon ? 'pl-10' : ''} ${inputClass}`}
 	/>
+	</div>
 	<Button type="button" variant="outline" class="h-9 shrink-0" onclick={openBrowser}>
 		<FolderOpen class="size-4" /> Browse
 	</Button>

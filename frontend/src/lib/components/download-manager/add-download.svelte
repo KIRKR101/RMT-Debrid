@@ -52,7 +52,7 @@
 				placeholder="Paste magnet or link…"
 				aria-label="Magnet or direct link"
 				aria-invalid={linkType === 'invalid' || !!formMessage}
-				aria-describedby="link-help"
+				aria-describedby={formMessage || linkType === 'invalid' ? 'link-help' : undefined}
 				autocomplete="off"
 				spellcheck="false"
 			/>
@@ -90,8 +90,9 @@
 		<label for="download-destination" class="text-xs text-muted-foreground"
 			>Download folder (optional, on server)</label
 		>
-		<FolderPicker id="download-destination" bind:value={downloadFolder} />
+		<FolderPicker id="download-destination" bind:value={downloadFolder} showIcon inputClass="border-transparent bg-transparent placeholder:font-sans placeholder:text-[13px]" />
 	</div>
+	{#if linkType !== 'empty' || formMessage}
 	<div class="mt-3 flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1">
 		{#if linkType === 'magnet'}
 			<span class="font-mono text-[11px] tracking-tight text-muted-foreground">magnet detected</span
@@ -107,10 +108,7 @@
 			<p id="link-help" class="text-[13px] text-destructive" role="alert">
 				Enter a valid magnet or http(s) link
 			</p>
-		{:else}
-			<p id="link-help" class="text-[13px] text-muted-foreground">
-				When configured, supported hoster links use Real-Debrid; other HTTP links download directly
-			</p>
 		{/if}
 	</div>
+	{/if}
 </div>
