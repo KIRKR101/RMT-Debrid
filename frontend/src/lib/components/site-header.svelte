@@ -842,7 +842,7 @@
 											>
 											<div class="grid gap-2 rounded-lg border border-border bg-muted/30 p-3">
 												{#each webhookEventOptions as [event, label]}
-													{@const checked = settings.webhook_events.includes(event)}
+													{const checked = $derived(settings.webhook_events.includes(event))}
 													<button
 														type="button"
 														role="checkbox"

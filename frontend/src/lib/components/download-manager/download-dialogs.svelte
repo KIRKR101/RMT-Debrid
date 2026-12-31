@@ -94,7 +94,7 @@
 			{:else}
 				<div class="grid gap-1">
 					{#each selectionDownload?.files ?? [] as file}
-						{@const checked = file.id != null && selectedFileIds.includes(file.id)}
+						{const checked = $derived(file.id != null && selectedFileIds.includes(file.id))}
 						<button
 							type="button"
 							role="checkbox"

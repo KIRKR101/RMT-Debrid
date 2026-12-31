@@ -548,7 +548,7 @@
 		{/if}
 		{#if titles.length}
 			{#if selected}
-				{@const poster = selected.poster || selectedDetails?.poster || ''}
+				{const poster = $derived(selected.poster || selectedDetails?.poster || '')}
 				<section
 					class="flex overflow-hidden rounded-lg border border-border bg-card"
 					aria-label="Selected title"
@@ -990,7 +990,7 @@
 			{:else}
 				<div class="grid gap-1">
 					{#each selectionFiles as file}
-						{@const checked = file.id != null && selectedFileIds.includes(file.id)}
+						{const checked = $derived(file.id != null && selectedFileIds.includes(file.id))}
 						<button
 							type="button"
 							role="checkbox"

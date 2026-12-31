@@ -328,7 +328,7 @@
 											<legend class="text-xs font-medium">Hide these qualities</legend>
 											<div class="grid gap-1 sm:grid-cols-2">
 												{#each torrentioExcludes as option}
-													{@const checked = builderExcludes.includes(option.value)}
+													{const checked = $derived(builderExcludes.includes(option.value))}
 													<button
 														type="button"
 														role="checkbox"

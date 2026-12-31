@@ -806,8 +806,8 @@
 																			>
 																			<div class="flex shrink-0 items-center gap-0.5">
 																				{#if file.individually_downloadable && file.id != null}
-																					{@const stream =
-																						streamingLinks[`${torrent.id}:${file.id}`]}
+																					{const stream = $derived(
+																						streamingLinks[`${torrent.id}:${file.id}`])}
 																					{#if stream?.status === 'loading'}
 																						<span
 																							class="grid size-7 place-items-center text-muted-foreground"
@@ -954,8 +954,8 @@
 						<CircleNotch class="size-3.5 animate-spin" /> Loading streaming versions…
 					</p>
 				{:else if activeStreamKey && streamingData[activeStreamKey]}
-					{@const options = streamingData[activeStreamKey]}
-					{@const summary = mediaSummary(options.media_infos)}
+					{const options = $derived(streamingData[activeStreamKey])}
+					{const summary = $derived(mediaSummary(options.media_infos))}
 					{#if summary.type || summary.duration !== undefined || summary.audio.length > 0 || summary.subs.length > 0}
 						<div
 							class="space-y-2 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground"

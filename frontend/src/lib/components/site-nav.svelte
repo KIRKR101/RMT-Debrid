@@ -15,7 +15,7 @@
 
 <nav aria-label="Primary" class="flex shrink-0 items-center gap-1.5 max-[419px]:gap-0">
 	{#each links as link (link.href)}
-		{@const active = isActive(link.href)}
+		{const active = $derived(isActive(link.href))}
 		<a
 			href={link.href}
 			aria-current={active ? 'page' : undefined}
