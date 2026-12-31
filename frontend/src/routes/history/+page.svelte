@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { isHistoryStatus } from '$lib/status';
 	import { ArrowClockwise, CaretRight, CircleNotch, ClockCounterClockwise, Trash } from 'phosphor-svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -9,7 +10,6 @@
 	import { toast } from 'svelte-sonner';
 	import type { Download } from '$lib/components/download-manager/types';
 
-	const terminalStatuses = new Set(['completed', 'added_to_rd', 'failed', 'rd_error', 'cancelled']);
 	let downloads = $state<Download[]>([]);
 	let loading = $state(true);
 	let authenticated = $state(false);
@@ -26,7 +26,7 @@
 
 	const history = $derived(
 		downloads
-			.filter((download) => terminalStatuses.has(download.status))
+			.filter((download) => isHistoryStatus(download.status))
 			.sort((a, b) => (b.added_time ?? 0) - (a.added_time ?? 0))
 	);
 	const invalidDateRange = $derived(Boolean(fromDate && toDate && fromDate > toDate));
@@ -278,7 +278,7 @@
 					<div class="flex flex-col items-center px-6 py-12 text-center">
 						<ClockCounterClockwise class="size-6 text-muted-foreground" />
 						<p class="mt-3 text-sm font-semibold">No download history yet</p>
-						<p class="mt-1 text-xs text-muted-foreground">Completed, failed, and cancelled downloads will appear here.</p>
+						<p class="mt-1 text-xs text-muted-foreground">Completed and cancelled downloads will appear here.</p>
 					</div>
 				{:else}
 					<ul>

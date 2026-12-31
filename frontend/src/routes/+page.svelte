@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isHistoryStatus } from '$lib/status';
 	import { onMount } from 'svelte';
 	import AddDownload from '$lib/components/download-manager/add-download.svelte';
 	import DownloadQueue from '$lib/components/download-manager/download-queue.svelte';
@@ -153,7 +154,7 @@
 		Object.values(downloads).sort((a, b) => (b.added_time ?? 0) - (a.added_time ?? 0))
 	);
 	const queueDownloads = $derived(
-		orderedDownloads.filter((d) => isActive(d.status))
+		orderedDownloads.filter((d) => !isHistoryStatus(d.status))
 	);
 	const activeDownloads = $derived(queueDownloads.filter((d) => isActive(d.status)).length);
 	const historyDownloads = $derived(orderedDownloads.length - queueDownloads.length);

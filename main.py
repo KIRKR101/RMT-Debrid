@@ -779,7 +779,7 @@ async def bulk_clear_completed(auth=Depends(verify_api_key)):
     return {"removed": removed}
 
 
-HISTORY_STATUSES = {"completed", "added_to_rd", "failed", "rd_error", "cancelled"}
+HISTORY_STATUSES = {"completed", "added_to_rd", "cancelled"}
 
 
 @app.delete("/api/downloads/history")
@@ -788,7 +788,7 @@ async def clear_download_history(
     to_time: Optional[float] = Query(default=None, ge=0),
     auth=Depends(verify_api_key),
 ):
-    """Remove terminal download records, optionally limited to a time range."""
+    """Remove history records, optionally limited to a time range."""
     if from_time is not None and to_time is not None and from_time > to_time:
         raise HTTPException(status_code=400, detail="Start date must be before end date")
     removed = 0

@@ -112,6 +112,22 @@ class HttpDownloadTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DownloadApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_clearing_history_keeps_failed_downloads_in_queue(self):
+        tasks = [DownloadTask(id=status, type="http", original_link="https://example.test/file", status=status)
+                 for status in ("completed", "added_to_rd", "cancelled", "failed", "rd_error")]
+        with patch.object(config, "APP_PASSWORD", ""), \
+             patch.object(database, "get_all_tasks", return_value=tasks), \
+             patch.object(database, "get_task", side_effect=lambda task_id: next((task for task in tasks if task.id == task_id), None)), \
+             patch.object(database, "delete_task_db", return_value=True) as delete, \
+             patch.object(main.manager, "cancel_task", new_callable=AsyncMock), \
+             patch.object(main, "broadcast_state_update", new_callable=AsyncMock):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
+                for status in ("failed", "rd_error"):
+                    self.assertEqual((await client.delete(f"/api/downloads/history/{status}")).status_code, 404)
+                response = await client.delete("/api/downloads/history")
+        self.assertEqual(response.json()["removed"], 3)
+        self.assertEqual({call.args[0] for call in delete.call_args_list}, {"completed", "added_to_rd", "cancelled"})
+
     async def test_json_create_inspect_pause_resume_and_cancel(self):
         manager = DownloadManager()
         transport = httpx.ASGITransport(app=main.app)

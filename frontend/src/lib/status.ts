@@ -32,3 +32,7 @@ export function statusLabel(value: string) {
 export function isTerminalStatus(status: string) {
 	return ['completed', 'added_to_rd', 'failed', 'cancelled', 'rd_error'].includes(status);
 }
+
+export function isHistoryStatus(status: string) {
+	return ['completed', 'added_to_rd', 'cancelled'].includes(status);
+}
