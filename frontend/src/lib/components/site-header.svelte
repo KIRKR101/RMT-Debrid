@@ -463,7 +463,7 @@
 					><Alert.Description>{storageError}</Alert.Description></Alert.Root
 				>
 			{:else if storage}
-				<div class="grid gap-3">
+				<div class="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
 					<div
 						class="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-4"
 					>
@@ -489,7 +489,7 @@
 						</div>
 					</div>
 					{#each storage.volumes as volume}
-						<div class="rounded-xl border border-border bg-card p-3">
+						<div class="min-w-0 rounded-xl border border-border bg-card p-3">
 							<div class="mb-2.5 flex items-center gap-2.5">
 								<span class="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
 									{#if volume.total_bytes < 1024 ** 4}<Package
@@ -501,11 +501,12 @@
 									{:else}<Database class="size-3.5 text-muted-foreground" />{/if}
 								</span>
 								<div class="min-w-0 flex-1">
-									<strong class="block truncate text-[13px] font-medium tracking-tight"
+									<strong class="block truncate text-[13px] font-medium tracking-tight" title={volume.name}
 										>{volume.name}</strong
-									><span class="mt-0.5 block truncate font-mono text-xs text-muted-foreground"
-										>{volume.path} · {volume.filesystem}</span
-									>
+									><div class="mt-0.5 flex min-w-0 gap-1 font-mono text-xs text-muted-foreground">
+										<span class="min-w-0 truncate" title={volume.path}>{volume.path}</span>
+										<span class="shrink-0">· {volume.filesystem}</span>
+									</div>
 								</div>
 								<span class="shrink-0 font-mono text-xs font-medium tabular-nums text-foreground"
 									>{volume.used_percent}%</span
