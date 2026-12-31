@@ -271,16 +271,63 @@ def volume_metadata(mountpoint: str) -> Tuple[str, str, str]:
         return _darwin_volume(mountpoint)
     return _linux_volume(mountpoint)
 
+def _mount_filesystems() -> Dict[str, str]:
+    """Return mount types when the platform exposes them, without requiring extra packages."""
+    if sys.platform == "darwin":
+        mounts = {}
+        for line in _command(["mount"]).splitlines():
+            match = re.search(r" on (.+) \(([^,]+)(?:,|\))", line)
+            if match:
+                mounts[match.group(1)] = match.group(2).lower()
+        return mounts
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/self/mountinfo", encoding="utf-8") as file:
+                lines = file.read().splitlines()
+        except OSError:
+            return {}
+        mounts = {}
+        for line in lines:
+            before, separator, after = line.partition(" - ")
+            fields, details = before.split(), after.split()
+            if separator and len(fields) >= 5 and details:
+                path = re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), fields[4])
+                mounts[path] = details[0].lower()
+        return mounts
+    return {}
+
+
 def volume_mountpoints() -> List[str]:
     if os.name == "nt":
-        return os.listdrives() if hasattr(os, "listdrives") else []
-    mountpoints = [line.split()[-1] for line in _command(["df", "-P", "-l"]).splitlines()[1:] if line.split()]
+        drives = os.listdrives() if hasattr(os, "listdrives") else []
+        get_drive_type = ctypes.windll.kernel32.GetDriveTypeW
+        get_drive_type.argtypes = [wintypes.LPCWSTR]
+        get_drive_type.restype = wintypes.UINT
+        return [drive for drive in drives if get_drive_type(drive) not in {1, 6}]
+    mountpoints = []
+    for line in _command(["df", "-P", "-l"]).splitlines()[1:]:
+        fields = line.split(maxsplit=5)
+        if len(fields) == 6:
+            mountpoints.append(fields[5])
+
+    filesystem_types = _mount_filesystems()
+    virtual_types = {
+        "autofs", "devfs", "devicefs", "devtmpfs", "tmpfs", "ramfs", "squashfs",
+        "proc", "sysfs", "cgroup", "cgroup2", "pstore", "debugfs", "tracefs",
+        "securityfs", "configfs", "fusectl", "mqueue", "hugetlbfs", "nsfs",
+    }
+    mountpoints = [
+        path for path in mountpoints
+        if path == "/" or (
+            filesystem_types.get(path) not in virtual_types
+            and filesystem_types.get(path) not in {"overlay", "aufs"}
+        )
+    ]
     if sys.platform != "darwin":
         return mountpoints
 
-    # macOS exposes APFS's system/helper volumes as separate mount points even
-    # though they share the same container accounting. Counting them inflates
-    # totals and makes every helper volume appear to have the root's usage.
+    # APFS helper volumes share container accounting, while developer cryptex
+    # images are system-managed mounts rather than storage destinations.
     auxiliary_prefixes = (
         "/System/Volumes/VM",
         "/System/Volumes/Preboot",
@@ -288,11 +335,12 @@ def volume_mountpoints() -> List[str]:
         "/System/Volumes/xarts",
         "/System/Volumes/iSCPreboot",
         "/System/Volumes/Hardware",
+        "/private/var/run/com.apple.security.cryptexd/mnt/",
     )
     unique = []
     seen_usage = set()
     for mountpoint in mountpoints:
-        if mountpoint.startswith(auxiliary_prefixes):
+        if mountpoint == "/System/Developer" or mountpoint.startswith(auxiliary_prefixes):
             continue
         try:
             usage = shutil.disk_usage(mountpoint)

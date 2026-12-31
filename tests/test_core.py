@@ -4,7 +4,8 @@ import plistlib
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, mock_open, patch
 
 
 TEST_ROOT = tempfile.mkdtemp(prefix="rmt-debrid-test-")
@@ -239,6 +240,39 @@ class CoreTests(unittest.TestCase):
             ),
         ]
         self.assertEqual(main._darwin_volume("/"), ("Macintosh HD", "APFS", "HDD"))
+
+    def test_darwin_filters_devicefs_but_keeps_external_volume_with_spaces(self):
+        df = ("Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+              "/dev/disk1 100 20 80 20% /\n"
+              "devices 100 0 100 0% /Users/test/DeviceFS\n"
+              "/dev/disk3 300 290 10 97% /private/var/run/com.apple.security.cryptexd/mnt/MetalToolchain\n"
+              "/dev/disk4 10 3 7 30% /System/Developer\n"
+              "/dev/disk2 200 40 160 20% /Volumes/My Drive\n")
+        mounts = ("/dev/disk1 on / (apfs, local)\n"
+                  "devices on /Users/test/DeviceFS (devicefs, local)\n"
+                  "/dev/disk3 on /private/var/run/com.apple.security.cryptexd/mnt/MetalToolchain (apfs, local)\n"
+                  "/dev/disk4 on /System/Developer (apfs, local)\n"
+                  "/dev/disk2 on /Volumes/My Drive (apfs, local)\n")
+        with patch.object(main.sys, "platform", "darwin"), \
+             patch.object(main, "_command", side_effect=[df, mounts]), \
+             patch.object(main.shutil, "disk_usage", side_effect=[
+                 SimpleNamespace(total=100, used=20, free=80),
+                 SimpleNamespace(total=200, used=40, free=160),
+             ]):
+            self.assertEqual(main.volume_mountpoints(), ["/", "/Volumes/My Drive"])
+
+    def test_linux_filters_virtual_mounts_and_keeps_container_root(self):
+        df = ("Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+              "overlay 100 20 80 20% /\n"
+              "tmpfs 100 0 100 0% /run\n"
+              "/dev/sdb 200 40 160 20% /media/My Drive\n")
+        mountinfo = ("1 0 0:1 / / rw - overlay overlay rw\n"
+                     "2 1 0:2 / /run rw - tmpfs tmpfs rw\n"
+                     "3 1 8:1 / /media/My\\040Drive rw - ext4 /dev/sdb rw\n")
+        with patch.object(main.sys, "platform", "linux"), \
+             patch.object(main, "_command", return_value=df), \
+             patch("builtins.open", mock_open(read_data=mountinfo)):
+            self.assertEqual(main.volume_mountpoints(), ["/", "/media/My Drive"])
 
 
 class ApiTests(unittest.IsolatedAsyncioTestCase):
